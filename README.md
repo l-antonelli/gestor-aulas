@@ -132,9 +132,7 @@ pytest tests/            # con el venv activado
 ```
 
 Los tests no requieren infraestructura externa: usan una base SQLite
-temporal en memoria. Hay un grupo conocido de tests del asignador
-(alrededor de 20) que fallan porque sus datos de prueba quedaron
-desalineados con el modelo actual; el resto pasa.
+temporal en memoria. La suite completa pasa sin fallos.
 
 ### Reinicializar la base de datos
 
