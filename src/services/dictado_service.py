@@ -439,6 +439,16 @@ def _build_dictado_item(
     anio_plan = entries[0].anio_plan if entries else None
     cuatri_plan = entries[0].cuatrimestre_plan if entries else None
     razon = _razon_para_dictado(session, materia, ciclo, plan_version_ids)
+    omitir_sin_efecto = None
+    if materia.periodo != "cuatrimestral":
+        omitir_sin_efecto = (
+            "Es una materia anual: la regla de recursado nunca la omite."
+        )
+    elif len(carrera_codigos) > 1:
+        omitir_sin_efecto = (
+            "Es compartida por varias carreras: la regla de recursado "
+            "nunca omite materias compartidas."
+        )
     return {
         "dictado_id": dictado.id if dictado else None,
         "materia_codigo": materia.codigo,
@@ -453,6 +463,9 @@ def _build_dictado_item(
         "cuatrimestre_plan": cuatri_plan,
         "accion": accion,
         "razon": razon,
+        # Motivo por el que "Omitir en regla" no cambiaría nada (anual o
+        # compartida); None si omitir sí tiene efecto en algún ciclo.
+        "omitir_sin_efecto": omitir_sin_efecto,
     }
 
 

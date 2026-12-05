@@ -192,8 +192,20 @@ def render_panel_divergencias(
                 "recursado dice que debería existir un dictado, pero "
                 "no está creado."
             )
+            _omitibles = [
+                it for it in drift.to_create
+                if not it.get("omitir_sin_efecto")
+            ]
+            _n_sin_efecto = n_create - len(_omitibles)
+            if _n_sin_efecto:
+                st.caption(
+                    f"{_n_sin_efecto} materia(s) de esta lista son anuales "
+                    "o compartidas por varias carreras: omitirlas en la "
+                    "regla no cambia nada, así que no entran en el botón "
+                    "masivo."
+                )
             _render_bulk_promover(
-                ciclo_id, drift.to_create, on_change_key,
+                ciclo_id, _omitibles, on_change_key,
                 accion="omitir-en-regla",
                 boton_label="⏭️ Omitir TODAS en regla",
                 confirm_prefix=f"omitir_{ciclo_id}",
@@ -369,15 +381,19 @@ def _render_row_to_create(
             st.toast(f"✅ Dictado creado: {item['materia_codigo']}")
             st.rerun()
     with c_a2:
+        _sin_efecto = item.get("omitir_sin_efecto")
         if st.button(
             "⏭️ Omitir en regla",
             key=f"btn_skip_rule_{ciclo_id}_{item['materia_codigo']}",
+            disabled=bool(_sin_efecto),
             help=(
-                "Guarda 'no dicta recursado' en la MATERIA (vale para "
-                "todos los ciclos). El dictado de este ciclo no cambia. "
-                "No tiene efecto si la materia es compartida por varias "
-                "carreras ni si es anual o del mismo cuatrimestre del "
-                "ciclo."
+                f"No disponible: {_sin_efecto}" if _sin_efecto else (
+                    "Guarda 'no dicta recursado' en la MATERIA (vale para "
+                    "todos los ciclos). El dictado de este ciclo no "
+                    "cambia. Si la materia es del mismo cuatrimestre que "
+                    "este ciclo, recién se nota en los ciclos del otro "
+                    "cuatrimestre."
+                )
             ),
             use_container_width=True,
         ):
