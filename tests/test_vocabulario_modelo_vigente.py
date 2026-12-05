@@ -33,6 +33,10 @@ FRASES_OBSOLETAS: list[tuple[str, str]] = [
     ("src/ui/asignacion_resultado_ui.py", "sedes habilitadas para cada carrera"),
     ("src/services/asignacion_aulas_helpers.py", "habilitadas para la carrera o la sede default"),
     ("src/services/asignacion_aulas_helpers.py", "restriccion de sede por carrera"),
+    # --- T1b: páginas y docstring de ComisionDB ------------------------
+    ("app/pages/3_🎓_Carreras.py", "sedes habilitadas para dictar sus materias"),
+    ("app/main.py", "**📊 Planes**"),
+    ("src/database/models.py", "sobrescribe la restriccion de sede del LP"),
 ]
 
 
@@ -49,6 +53,17 @@ def test_no_describe_el_modelo_viejo_de_sedes(ruta: str, frase: str) -> None:
         f"{ruta} todavía dice «{frase}»: las sedes se configuran por "
         "grupo de materias (Materias → Grupos de materias)."
     )
+
+
+def test_la_portada_nombra_todas_las_paginas() -> None:
+    """``app/main.py`` lista los módulos del menú: no puede quedar uno afuera
+    ni con un nombre que ya no existe (la página 5 se llama «Cursada»)."""
+    portada = (RAIZ / "app/main.py").read_text(encoding="utf-8")
+    for pagina in sorted((RAIZ / "app/pages").glob("*.py")):
+        nombre = pagina.stem.split("_", 2)[2]  # "5_📊_Cursada" -> "Cursada"
+        assert f"**{pagina.stem.split('_')[1]} {nombre}**" in portada, (
+            f"La portada no lista la página {pagina.name}."
+        )
 
 
 def _codigo_inalcanzable() -> list[str]:

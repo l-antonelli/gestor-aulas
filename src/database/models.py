@@ -230,11 +230,10 @@ class ComisionDB(SQLModel, table=True):
     - Comisión de **plan** (``plan_cursada_id`` seteado): entidad viva
       del plan de cursada. Los ``HorarioDB`` del plan apuntan aca.
 
-    El campo ``carrera_asignada`` sobrescribe la restriccion de sede del
-    LP (ver RF-LP-15): comisiones orientadas a una carrera puntual (ej.
+    El campo ``carrera_asignada`` es sólo una **etiqueta visual** (ej.
     una comisión de una materia común organizada para alumnos de
-    Electrónica) fuerzan al LP a asignar aulas de las sedes de esa
-    carrera en vez de la sede default de comunes.
+    Electrónica): no interviene en la asignación de aulas. Las sedes
+    admisibles las define el grupo de la materia (``GrupoMateriaDB``).
     """
     __tablename__ = "comisiones"
 
