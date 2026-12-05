@@ -1,0 +1,55 @@
+# Arma el instalador de Windows y lo sube a la release.
+#
+# Corre al publicar una release (sube el .exe como asset) o a mano desde la
+# pestaña Actions (deja el .exe como artefacto descargable, sin tocar ninguna
+# release: sirve para probar).
+#
+# Corre en Ubuntu y compila con Inno Setup sobre Wine dentro de Docker, que es
+# lo mismo que hace scripts/build_installer.sh en una Mac. No usa un runner de
+# Windows porque scripts/build_portable_zip.sh necesita rsync, que esos
+# runners no traen.
+
+name: Instalador de Windows
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+jobs:
+  instalador:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verificar que el tag coincide con la versión del proyecto
+        if: github.event_name == 'release'
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          VERSION="$(grep '^version' pyproject.toml | head -1 | cut -d'"' -f2)"
+          if [ "v$VERSION" = "$TAG" ]; then
+            echo "Tag $TAG coincide con pyproject.toml ($VERSION)"
+          else
+            echo "El tag $TAG no coincide con la versión de pyproject.toml (v$VERSION)" >&2
+            exit 1
+          fi
+
+      - name: Armar el instalador (Inno Setup sobre Wine, en Docker)
+        run: scripts/build_installer.sh
+
+      - name: Guardar el instalador como artefacto
+        uses: actions/upload-artifact@v4
+        with:
+          name: instalador-windows
+          path: dist/Instalar-GestorAulas-v*.exe
+          if-no-files-found: error
+
+      - name: Subir el instalador a la release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" dist/Instalar-GestorAulas-v*.exe --clobber

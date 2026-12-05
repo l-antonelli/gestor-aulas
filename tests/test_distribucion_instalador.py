@@ -213,3 +213,57 @@ def test_build_sintaxis_bash_valida():
     assert BUILD.is_file()
     r = subprocess.run(["bash", "-n", str(BUILD)], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
+
+
+# ---------------------------------------------------------------------------
+# Workflow de release (GitHub Actions)
+# ---------------------------------------------------------------------------
+
+WORKFLOW = RAIZ / ".github" / "workflows" / "release-instalador.yml"
+
+
+@pytest.fixture(scope="module")
+def wf():
+    assert WORKFLOW.is_file(), f"falta {WORKFLOW.relative_to(RAIZ)}"
+    return WORKFLOW.read_text(encoding="utf-8")
+
+
+def test_workflow_corre_al_publicar_una_release_y_a_mano(wf):
+    assert re.search(r"^on:\s*\n\s+release:\s*\n\s+types:\s*\[published\]", wf, re.M)
+    assert re.search(r"^\s+workflow_dispatch:", wf, re.M)
+
+
+def test_workflow_permite_subir_assets_a_la_release(wf):
+    assert re.search(r"permissions:\s*\n\s+contents:\s*write", wf)
+
+
+def test_workflow_arma_el_instalador_con_el_script_del_repo(wf):
+    # Ubuntu + Docker/Wine: es el camino de build verificado, y los runners
+    # de Windows no traen rsync (que usa build_portable_zip.sh).
+    assert "runs-on: ubuntu-latest" in wf
+    assert "scripts/build_installer.sh" in wf
+
+
+def test_workflow_no_interpola_datos_del_evento_dentro_de_run(wf):
+    # El nombre del tag llega por `env:`; interpolarlo en un `run:` permite
+    # inyección de comandos. Fuera de `env:` y `if:` no se usa ${{ github.event.
+    for linea in wf.splitlines():
+        if "${{ github.event." in linea and not linea.startswith("#"):
+            assert re.match(r"\s*(TAG:|- name:|if:)", linea), linea
+
+
+def test_workflow_verifica_que_el_tag_coincide_con_la_version(wf):
+    assert "pyproject.toml" in wf
+    assert re.search(r'\[\s*"v\$VERSION"\s*=\s*"\$TAG"\s*\]', wf)
+
+
+def test_workflow_sube_el_exe_a_la_release_solo_en_eventos_de_release(wf):
+    assert "if: github.event_name == 'release'" in wf
+    assert re.search(r"gh release upload\s+\"\$TAG\"\s+dist/Instalar-GestorAulas-v\*\.exe\s+--clobber", wf)
+
+
+def test_workflow_acciones_fijadas_a_una_version_mayor(wf):
+    usos = re.findall(r"uses:\s*(\S+)", wf)
+    assert usos, "no usa ninguna acción"
+    for uso in usos:
+        assert re.fullmatch(r"[\w./-]+@v\d+", uso), uso
