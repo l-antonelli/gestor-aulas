@@ -346,3 +346,19 @@ def test_el_interruptor_de_la_carrera_se_actualiza_al_instante(base_temporal):
     with Session(eng) as s:
         assert s.get(CarreraDB, "K").dicta_recursado is False
     assert at.toggle(key="cfg_carr_rec_K").value is False
+
+
+def test_virtual_puede_volver_a_heredar_desde_la_pagina(base_temporal):
+    """D-034: elegir 'Heredar' y aplicar tiene que guardar NULL (antes se ignoraba)."""
+    eng, _ = base_temporal
+    _otra_sesion(eng, lambda s: setattr(s.exec(select(DictadoDB)).first(), "virtual", True))
+    at = _abrir()
+    assert _virt(at).value == "Virtual"
+    _virt(at).select("Heredar")
+    at.run()
+    at.button(key="btn_apply_batch_pending").click()
+    at.run()
+    with Session(eng) as s:
+        assert s.exec(select(DictadoDB)).first().virtual is None
+    assert _virt(at).value == "Heredar"
+    assert not _pendientes(at)

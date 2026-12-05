@@ -979,22 +979,28 @@ def has_dictados_for_ciclo(session: Session, ciclo_id: str) -> bool:
     return session.exec(statement).one() > 0
 
 
+# Valor por defecto de `update_dictado(virtual=...)`: "no tocar el campo".
+# Hace falta porque `None` es un valor válido (Heredar de la materia).
+SIN_CAMBIO = object()
+
+
 def update_dictado(
     session: Session,
     dictado_id: str,
-    virtual: Optional[bool] = None,
+    virtual: Optional[bool] = SIN_CAMBIO,  # type: ignore[assignment]
 ) -> Optional[DictadoDB]:
     """Update the ``virtual`` flag on a dictado.
 
     Semantica nueva: no hay flag `activo` — para desactivar un dictado
     hay que borrarlo con ``borrar_dictado_de_ciclo``. `virtual` es
-    Optional[bool] (None = heredar de la materia, True/False = override).
+    Optional[bool] (None = heredar de la materia, True/False = override);
+    si no se pasa, el campo no se toca.
     """
     dictado = session.get(DictadoDB, dictado_id)
     if dictado is None:
         return None
 
-    if virtual is not None:
+    if virtual is not SIN_CAMBIO:
         dictado.virtual = virtual
 
     session.add(dictado)
