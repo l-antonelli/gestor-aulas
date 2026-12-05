@@ -46,6 +46,9 @@ FRASES_OBSOLETAS: list[tuple[str, str]] = [
     ("src/services/schedule_service.py", "el override de carrera de sede"),
     ("src/services/cronograma_import_service.py", "el override de sede del LP"),
     ("src/services/asignacion_aulas_service.py", "respetando el override de carrera"),
+    # --- T4: estructuras del override que se escribían y nunca se leían --
+    ("src/services/asignacion_aulas_service.py", "carrera_asignada_de_horario"),
+    ("src/services/asignacion_aulas_service.py", "carrera_asignada_por_comision"),
 ]
 
 

@@ -298,20 +298,6 @@ def build_inputs(
     materia_de_horario: dict[str, str] = {}
     comision_de_horario: dict[str, str] = {}
     dur: dict[str, float] = {}
-    # Override de carrera para la restriccion de sede (R8). Se llena
-    # solo con horarios cuya comisión tiene `carrera_asignada != None`.
-    # Se usa mas abajo para decidir sedes admisibles por horario en vez
-    # de por materia. Ver RF-LP-15.
-    #
-    # El override vive a nivel COMISIÓN (no a nivel horario individual)
-    # porque semanticamente "la comisión está organizada para una
-    # carrera puntual" — todos los horarios de la comisión heredan la
-    # restricción de sede correspondiente.
-    carrera_asignada_por_comision: dict[str, str | None] = {
-        c.id: c.carrera_asignada for c in comisiones
-    }
-    carrera_asignada_de_horario: dict[str, str] = {}
-
     # Pins manuales: horario_id -> aula_id fijada por el usuario.
     # Se pueblan sólo si el toggle está activo y el horario tiene el
     # flag + un aula concreta. Los pins que apuntan a un aula que ya
@@ -342,9 +328,6 @@ def build_inputs(
             # strict_r5=True: los virtuales entran al modelo pero
             # marcados como "no toman aula". Contribuyen a R4.
             no_ocupa_aula_ids.add(h.id)
-        _car = carrera_asignada_por_comision.get(h.comision_id)
-        if _car:
-            carrera_asignada_de_horario[h.id] = _car
         # Red de seguridad: si el horario tiene tipo_clase=None pero la
         # materia declara una sola modalidad (hteo>0 y hlab=0, o
         # viceversa), inferimos el tipo en memoria. No persistimos: si
