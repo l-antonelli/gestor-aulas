@@ -323,3 +323,21 @@ def test_readme_menciona_solo_archivos_que_existen(readme, ruta):
 def test_leeme_avisa_que_hay_instalador_y_mantiene_las_instrucciones_del_zip(leeme):
     assert "Instalar-GestorAulas" in leeme
     assert "start.bat" in leeme and "start.command" in leeme
+
+
+def test_lanzador_nunca_apunta_la_app_a_la_base_inicial_de_la_carpeta_de_la_app(lanzador):
+    # La base inicial se COPIA; la app trabaja sobre la copia. Si apuntara a
+    # %~dp0data\database.db, las migraciones del primer arranque se harían
+    # sobre la semilla y una reinstalación la pisaría.
+    for linea in lanzador.splitlines():
+        if linea.lower().startswith('set "database_url='):
+            assert "%~dp0" not in linea
+            assert "DB_URL_PATH" in linea
+    assert "%~dp0data" not in lanzador.replace('copy /y "%~dp0data\\database.db"', "")
+
+
+def test_readme_explica_que_la_base_se_migra_sobre_la_copia_del_usuario(readme):
+    plano = " ".join(readme.split())  # el README parte las frases en líneas
+    assert "migra" in plano.lower()
+    assert "base inicial" in plano
+    assert "no se modifica" in plano

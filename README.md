@@ -46,6 +46,12 @@ fácil) o el **ZIP portable** (Windows y macOS).
 de la aplicación. La primera vez se crea a partir de la base inicial que
 trae el instalador.
 
+La aplicación trabaja siempre sobre **esa copia**: al arrancar aplica
+sus migraciones de base de datos (`init_db()`) sobre la copia del
+usuario, y la base inicial de la carpeta de la aplicación no se
+modifica. Por eso es normal que la base cambie sola la primera vez que
+se abre una versión nueva.
+
 - **Actualizar:** correr el instalador de la versión nueva. Reemplaza la
   aplicación y **no pisa** la base de datos.
 - **Desinstalar:** desde *Configuración → Aplicaciones*. Pregunta si
