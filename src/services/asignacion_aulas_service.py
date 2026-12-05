@@ -79,7 +79,8 @@ class LPConfig:
     # entre dos aulas compatibles con capacidad similar, el LP prefiere
     # la que está en la sede preferida de la materia (regla
     # `sede_preferida_para_horario`: sede del lab compatible primero,
-    # sede de la carrera si no). Los defaults están calibrados así:
+    # sede preferida del grupo de la materia si no). Los defaults están
+    # calibrados así:
     #   λ_over  = 10.0  → sobrecupo domina.
     #   λ_pref  =  5.0  → sede alternativa es más costosa que
     #                     desperdiciar hasta 5 asientos, pero menos que
@@ -1925,7 +1926,7 @@ def _run_iis_relajacion(
         reglas_del_modelo.append("R12")
 
     for ri in reglas_del_modelo:
-        prob_r, _ = build_model(inputs, config, relax={ri})
+        prob_r, vars_r = build_model(inputs, config, relax={ri})
         feas = es_factible(prob_r, config)
         item: dict = {
             "feasible_relajado": feas,

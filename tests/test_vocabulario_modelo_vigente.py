@@ -37,6 +37,8 @@ FRASES_OBSOLETAS: list[tuple[str, str]] = [
     ("app/pages/3_🎓_Carreras.py", "sedes habilitadas para dictar sus materias"),
     ("app/main.py", "**📊 Planes**"),
     ("src/database/models.py", "sobrescribe la restriccion de sede del LP"),
+    # --- T2: comentario de LPConfig ------------------------------------
+    ("src/services/asignacion_aulas_service.py", "sede de la carrera si no"),
 ]
 
 
