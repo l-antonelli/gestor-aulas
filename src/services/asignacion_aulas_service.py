@@ -622,6 +622,9 @@ class LPSolution:
     alpha_resuelto: dict[str, float] = field(default_factory=dict)
     solver_seconds: float = 0.0
     error_message: str = ""
+    # False cuando el solver cortó por tiempo con una solución entera: es
+    # factible y se aplica, pero CBC no llegó a probar que sea la óptima.
+    proved_optimal: bool = True
 
 
 def build_model(
@@ -1105,6 +1108,28 @@ def solve(
 
     # PuLP status codes: 1 = Optimal, 0 = Not Solved, -1 = Infeasible,
     # -2 = Unbounded, -3 = Undefined.
+    #
+    # Con corte por tiempo (``timeLimit``) CBC informa:
+    #   - status 0 (Not Solved) si no encontró ninguna solución → "timeout";
+    #   - status 1 (Optimal) pero ``sol_status`` IntegerFeasible si encontró
+    #     una solución entera sin llegar a probar que es óptima. Se aplica
+    #     igual, marcada con ``proved_optimal=False``.
+    if status_code == pulp.LpStatusNotSolved:
+        return LPSolution(
+            status="timeout",
+            objective=None,
+            x_assignments={},
+            tipo_resuelto={},
+            over={},
+            under={},
+            alpha_resuelto={},
+            solver_seconds=elapsed,
+            error_message=(
+                f"El solver se quedó sin tiempo ({config.timeout_seconds}s) "
+                "antes de encontrar una solución."
+            ),
+            proved_optimal=False,
+        )
     if status_code != 1:
         return LPSolution(
             status="infeasible" if status_str == "infeasible" else status_str,
@@ -1156,6 +1181,10 @@ def solve(
         under=under,
         alpha_resuelto=alpha_resuelto,
         solver_seconds=elapsed,
+        proved_optimal=(
+            getattr(prob, "sol_status", None)
+            != pulp.LpSolutionIntegerFeasible
+        ),
     )
 
 
@@ -1490,6 +1519,11 @@ def persist_run(
             f"{len(inputs.no_ocupa_aula_ids)} son virtuales y no "
             "toman aula)."
         )
+        if not solution.proved_optimal:
+            resumen += (
+                f" Se alcanzó el tiempo máximo ({config.timeout_seconds}s): "
+                "solución sin prueba de optimalidad."
+            )
         causa = None
     elif reporte_estructural is not None and not reporte_estructural.factible:
         veredicto_status = "infeasible_estructural"
@@ -1518,9 +1552,10 @@ def persist_run(
     elif solution.status == "timeout":
         veredicto_status = "timeout"
         resumen = (
-            f"⏱ El solver alcanzó el timeout de "
-            f"{config.timeout_seconds}s sin resolver. Aumentá el "
-            "timeout o revisá si hay una causa estructural."
+            f"⏱ Se agotó el tiempo máximo del solver "
+            f"({config.timeout_seconds}s) sin encontrar ninguna solución. "
+            "Aumentá el tiempo máximo o revisá si hay una causa "
+            "estructural."
         )
         causa = "Timeout del solver."
     else:
@@ -1532,6 +1567,7 @@ def persist_run(
         causa = solution.error_message
     details["veredicto"] = {
         "status": veredicto_status,
+        "proved_optimal": solution.proved_optimal,
         "resumen": resumen,
         "causa_infactibilidad": causa,
         "bloqueos_diagnosticados": [

@@ -1151,6 +1151,8 @@ def _render_summary(run: LPRunDB) -> None:
         "timeout": "se agotó el tiempo",
         "error": "hubo un error",
     }.get(run.status, run.status)
+    if _aviso_sin_prueba_de_optimalidad(run) is not None:
+        _status_humano += " (tiempo máximo alcanzado: sin prueba de optimalidad)"
     st.markdown(
         f"**{status_emoji} Estado:** {_status_humano}  \n"
         f"**🕒 Corrida:** {run.run_at.strftime('%Y-%m-%d %H:%M')}"
@@ -1161,6 +1163,29 @@ def _render_summary(run: LPRunDB) -> None:
 
     if run.error_message:
         st.error(run.error_message)
+
+
+def _aviso_sin_prueba_de_optimalidad(run: LPRunDB) -> str | None:
+    """Aviso cuando la corrida cortó por tiempo con una solución factible.
+
+    CBC encontró una asignación y se aplicó, pero no llegó a probar que sea
+    la óptima. Las corridas viejas (sin el campo ``proved_optimal``) no
+    avisan.
+    """
+    import json
+    try:
+        details = json.loads(run.details_json or "{}")
+    except (TypeError, ValueError):
+        return None
+    veredicto = details.get("veredicto") or {}
+    if veredicto.get("proved_optimal") is False and run.status == "optimal":
+        return (
+            "⚠️ Se alcanzó el tiempo máximo de resolución: la asignación es "
+            "factible y quedó aplicada, pero sin prueba de optimalidad "
+            "(puede existir una mejor). Aumentá el tiempo máximo para "
+            "intentar probarla."
+        )
+    return None
 
 
 def _render_veredicto(run: LPRunDB) -> None:
@@ -1179,6 +1204,9 @@ def _render_veredicto(run: LPRunDB) -> None:
         status = veredicto.get("status", "")
         if status == "optimal":
             st.success(resumen)
+            aviso = _aviso_sin_prueba_de_optimalidad(run)
+            if aviso:
+                st.warning(aviso)
         elif status.startswith("infeasible"):
             st.error(resumen)
         elif status == "timeout":
