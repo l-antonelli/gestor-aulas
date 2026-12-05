@@ -1,0 +1,85 @@
+@echo off
+REM Lanzador de la version INSTALADA del Sistema de Gestion de Aulas.
+REM
+REM Lo usan los accesos directos que crea el instalador (Inno Setup). No
+REM reemplaza a start.bat, que sigue siendo el lanzador del ZIP portable.
+REM
+REM Diferencia clave: la base de datos del usuario vive FUERA de la carpeta
+REM de la aplicacion (en %LOCALAPPDATA%\GestorAulas\data), asi que
+REM reinstalar o actualizar la app no la pisa. La app lee la ruta de la
+REM variable de entorno DATABASE_URL (src/database/connection.py).
+
+setlocal
+cd /d "%~dp0"
+
+set "UV_BIN=%~dp0bin\uv.exe"
+set "DATOS_DIR=%LOCALAPPDATA%\GestorAulas\data"
+set "DB_FILE=%DATOS_DIR%\database.db"
+
+if not exist "%UV_BIN%" (
+    echo No encuentro el binario de uv en:
+    echo   %UV_BIN%
+    echo.
+    echo La instalacion parece incompleta. Volve a correr el instalador.
+    pause
+    exit /b 1
+)
+
+if not exist "%DATOS_DIR%" mkdir "%DATOS_DIR%"
+
+REM Primera corrida: se parte de la base inicial que trae el instalador.
+REM Si la base del usuario ya existe NO se toca.
+if not exist "%DB_FILE%" (
+    copy /y "%~dp0data\database.db" "%DB_FILE%" >nul
+    if errorlevel 1 goto error_semilla
+)
+
+REM SQLAlchemy necesita barras normales: sqlite:///C:/Users/.../database.db
+set "DB_URL_PATH=%DB_FILE:\=/%"
+set "DATABASE_URL=sqlite:///%DB_URL_PATH%"
+
+echo ===================================================================
+echo   Sistema de Gestion de Aulas
+echo ===================================================================
+echo.
+echo Base de datos: %DB_FILE%
+echo Preparando el entorno (la primera vez tarda ~1 minuto)...
+echo.
+
+"%UV_BIN%" sync --frozen
+if errorlevel 1 goto error
+
+echo.
+echo Iniciando la aplicacion...
+echo La app se va a abrir en el navegador en http://localhost:8501
+echo.
+echo Para cerrar la aplicacion, cerra esta ventana de terminal.
+echo ===================================================================
+echo.
+
+set "PYTHONPATH=%~dp0;%PYTHONPATH%"
+
+"%UV_BIN%" run streamlit run app/main.py ^
+    --server.headless=false ^
+    --server.address=localhost ^
+    --server.port=8501 ^
+    --browser.gatherUsageStats=false
+goto end
+
+:error_semilla
+echo.
+echo No pude crear la base de datos inicial en:
+echo   %DB_FILE%
+echo Revisa que haya espacio en disco y permisos de escritura.
+pause
+exit /b 1
+
+:error
+echo.
+echo Hubo un problema al preparar la aplicacion.
+echo Copiar el mensaje de error de arriba y contactar al soporte.
+pause
+exit /b 1
+
+:end
+endlocal
