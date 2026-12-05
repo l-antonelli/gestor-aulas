@@ -257,8 +257,9 @@ class ComisionDB(SQLModel, table=True):
     # deberia ser ~1.0 (validacion en service layer, no constraint de DB).
     # Default 1.0 para que sea consistente cuando hay una sola comision.
     coef_asignacion: float = Field(default=1.0, ge=0, le=1)
-    # Override de la carrera que define la sede admisible del LP (R8).
-    # Ver RF-LP-15. None (default) = sin override.
+    # Etiqueta visual: carrera para la que se organizó la comisión. No
+    # interviene en la asignación de aulas (la sede la define el grupo de
+    # la materia). None (default) = sin etiqueta.
     carrera_asignada: Optional[str] = Field(
         default=None, foreign_key="carreras.codigo", index=True,
     )

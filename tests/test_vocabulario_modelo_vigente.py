@@ -39,6 +39,13 @@ FRASES_OBSOLETAS: list[tuple[str, str]] = [
     ("src/database/models.py", "sobrescribe la restriccion de sede del LP"),
     # --- T2: comentario de LPConfig ------------------------------------
     ("src/services/asignacion_aulas_service.py", "sede de la carrera si no"),
+    # --- T4: comentarios que hablaban de un "override de sede" ---------
+    ("src/database/models.py", "Override de la carrera que define la sede admisible"),
+    ("src/database/connection.py", "Override de la carrera que define la sede admisible"),
+    ("src/services/plan_generation_service.py", "Heredar override de sede del template"),
+    ("src/services/schedule_service.py", "el override de carrera de sede"),
+    ("src/services/cronograma_import_service.py", "el override de sede del LP"),
+    ("src/services/asignacion_aulas_service.py", "respetando el override de carrera"),
 ]
 
 

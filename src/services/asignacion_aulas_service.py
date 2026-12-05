@@ -172,10 +172,10 @@ class LPInputs:
     # queda vacío y el LP resuelve libre.
     aulas_fijas: dict[str, str] = field(default_factory=dict)
     # Sede preferida por horario (R10, Fase 3). Se resuelve via
-    # `sede_preferida_para_horario` respetando el override de carrera
-    # asignada por comisión. Puede quedar ``None`` para horarios sin
-    # sede preferida (materias comunes sin default para comunes) — el
-    # término blando del objetivo no se aplica a esos.
+    # `sede_preferida_para_horario` a partir del grupo de la materia.
+    # Puede quedar ``None`` para horarios sin sede preferida (materias
+    # sin lab ni restricción de sede) — el término blando del objetivo
+    # no se aplica a esos.
     sede_preferida_por_horario: dict[str, str | None] = field(
         default_factory=dict,
     )

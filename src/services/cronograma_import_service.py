@@ -474,8 +474,8 @@ def _borrar_entries_y_comisiones_de_materia(
     Fix auditoría H1 (2026-09-23): antes el modo "reemplazar" borraba
     la ``ComisionDB`` y la recreaba desde cero con los defaults del
     catálogo, destruyendo la configuración manual del usuario (en
-    particular ``carrera_asignada``, el override de sede del LP,
-    RF-LP-15) — y el toast lo reportaba como "sin cambio" porque el
+    particular ``carrera_asignada``, la etiqueta de carrera de la
+    comisión, RF-LP-15) — y el toast lo reportaba como "sin cambio" porque el
     fingerprint de entries no mira atributos de comisión.
     """
     entries = list(session.exec(

@@ -565,8 +565,8 @@ def add_schedule_entry(
     `virtual` es Optional[bool]: None=heredar (default), True=virtual,
     False=presencial. Se propaga a HorarioDB.virtual al generar el plan.
 
-    Nota: el override de carrera de sede (``carrera_asignada``) vive
-    ahora a nivel ``ComisionDB``, no a nivel entry.
+    Nota: la etiqueta de carrera (``carrera_asignada``) vive a nivel
+    ``ComisionDB``, no a nivel entry.
 
     Raises:
         ValueError: si la combinación viola la invariante

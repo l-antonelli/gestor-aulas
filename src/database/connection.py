@@ -116,11 +116,10 @@ def _run_migrations(eng):
         # Idem para las entries del cronograma. El flag se propaga a
         # HorarioDB.virtual al generar el plan.
         "ALTER TABLE schedule_entries ADD COLUMN virtual BOOLEAN DEFAULT NULL",
-        # Override de la carrera que define la sede admisible del LP
-        # a nivel COMISIÓN (RF-LP-15). Reemplaza a los intentos previos
-        # de tener carrera_asignada en HorarioDB o ScheduleEntryDB —
-        # una comisión organizada para una carrera puntual debe
-        # aplicar el override a TODOS sus horarios de una.
+        # Carrera para la que se organizó la comisión (RF-LP-15). Nació
+        # como override de la sede admisible del LP y hoy es sólo una
+        # etiqueta visual (ver ComisionDB). Vive a nivel COMISIÓN, no en
+        # HorarioDB ni ScheduleEntryDB.
         "ALTER TABLE comisiones ADD COLUMN carrera_asignada VARCHAR DEFAULT NULL",
         "CREATE INDEX IF NOT EXISTS ix_comisiones_carrera_asignada ON comisiones (carrera_asignada)",
         # Comisión "template" de un cronograma. Convive con
