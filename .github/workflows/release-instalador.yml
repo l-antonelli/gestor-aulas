@@ -38,6 +38,8 @@ jobs:
           fi
 
       - name: Armar el instalador (Inno Setup sobre Wine, en Docker)
+        env:
+          INNOSETUP_IMAGE: amake/innosetup@sha256:a95717f466f35d59fe5e0d0c0a0f15ad9eaa9d2500981a3bf5eda708a60bc71c
         run: scripts/build_installer.sh
 
       - name: Guardar el instalador como artefacto

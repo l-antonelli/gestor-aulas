@@ -49,6 +49,16 @@ Source: "{#StageDir}\*"; DestDir: "{app}"; Excludes: "\bin\uv-macos-*,\start.com
 ; El lanzador usa %~dp0 como raíz de la app: tiene que quedar en {app}.
 Source: "..\installer\lanzador.bat"; DestDir: "{app}"; Flags: ignoreversion
 
+[InstallDelete]
+; Antes de copiar, borra las carpetas de CÓDIGO de la versión anterior para que
+; una actualización no deje páginas ni módulos viejos. Nunca datos: ni data\
+; (base inicial), ni .venv (entorno de uv), ni la raíz de {app}. La base del
+; usuario vive afuera, en {localappdata}\GestorAulas.
+Type: filesandordirs; Name: "{app}\app"
+Type: filesandordirs; Name: "{app}\src"
+Type: filesandordirs; Name: "{app}\scripts"
+Type: filesandordirs; Name: "{app}\project"
+
 [Icons]
 Name: "{autoprograms}\Gestor de Aulas"; Filename: "{app}\lanzador.bat"; WorkingDir: "{app}"; Comment: "Sistema de Gestión de Aulas"
 Name: "{autodesktop}\Gestor de Aulas"; Filename: "{app}\lanzador.bat"; WorkingDir: "{app}"; Comment: "Sistema de Gestión de Aulas"; Tasks: desktopicon

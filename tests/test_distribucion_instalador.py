@@ -341,3 +341,52 @@ def test_readme_explica_que_la_base_se_migra_sobre_la_copia_del_usuario(readme):
     assert "migra" in plano.lower()
     assert "base inicial" in plano
     assert "no se modifica" in plano
+
+
+# ---------------------------------------------------------------------------
+# D-022: limpiar el código viejo al actualizar, e imagen de Docker por digest
+# ---------------------------------------------------------------------------
+
+DIGEST = re.compile(r"amake/innosetup@sha256:[0-9a-f]{64}")
+
+
+def test_iss_borra_el_codigo_viejo_antes_de_instalar_pero_nunca_los_datos(iss):
+    m = re.search(r"^\[InstallDelete\]\n((?:(?!\[).*\n)+)", iss, re.M)
+    assert m, "falta la sección [InstallDelete]"
+    lineas = [l for l in m.group(1).splitlines() if l.strip() and not l.lstrip().startswith(";")]
+    nombres = set()
+    for l in lineas:
+        assert 'Type: filesandordirs' in l, l
+        n = re.search(r'Name:\s*"([^"]+)"', l)
+        assert n, l
+        nombres.add(n.group(1))
+    # Todas las carpetas de código que el bundle instala.
+    assert {r"{app}\app", r"{app}\src", r"{app}\scripts", r"{app}\project"} <= nombres
+    # Nunca: la base inicial, el entorno virtual ni la raíz de la app.
+    for prohibido in (r"{app}", r"{app}\data", r"{app}\.venv", r"{app}\bin"):
+        assert prohibido not in nombres, prohibido
+
+
+def test_iss_install_delete_cubre_todas_las_carpetas_de_codigo_del_bundle(iss):
+    # Si el bundle suma una carpeta de código nueva, hay que agregarla a
+    # [InstallDelete]; si no, una actualización dejaría archivos viejos.
+    carpetas_bundle = {
+        p.name
+        for p in RAIZ.iterdir()
+        if p.is_dir() and p.name in {"app", "src", "scripts", "project"}
+    }
+    for c in carpetas_bundle:
+        assert rf'Name: "{{app}}\{c}"' in iss, c
+
+
+def test_build_fija_la_imagen_de_docker_por_digest(build):
+    assert DIGEST.search(build), "INNOSETUP_IMAGE debe fijarse por digest sha256"
+    assert "innosetup:innosetup7" not in build.replace("# ", "#").split("INNOSETUP_IMAGE=")[1].splitlines()[0]
+
+
+def test_workflow_fija_la_misma_imagen_por_digest_que_el_script(build, wf):
+    en_script = DIGEST.search(build).group(0)
+    en_wf = DIGEST.search(wf)
+    assert en_wf, "el workflow debe fijar la imagen por digest"
+    assert en_wf.group(0) == en_script
+    assert re.search(r"INNOSETUP_IMAGE:\s*" + re.escape(en_script), wf)

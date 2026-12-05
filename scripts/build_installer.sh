@@ -28,7 +28,12 @@ else
     VERSION="$(grep '^version' pyproject.toml | head -1 | cut -d'"' -f2)"
 fi
 
-INNOSETUP_IMAGE="${INNOSETUP_IMAGE:-amake/innosetup:innosetup7}"
+# Imagen fijada por digest (equivale a amake/innosetup:innosetup7, Inno Setup
+# 7.1.1 sobre Wine) para que el build no cambie si se republica el tag. Para
+# actualizarla: docker pull amake/innosetup:innosetup7 y copiar el digest de
+# `docker image inspect --format '{{index .RepoDigests 0}}'`; el workflow
+# fija el mismo digest y un test verifica que coincidan.
+INNOSETUP_IMAGE="${INNOSETUP_IMAGE:-amake/innosetup@sha256:a95717f466f35d59fe5e0d0c0a0f15ad9eaa9d2500981a3bf5eda708a60bc71c}"
 ISS="installer/gestor-aulas.iss"
 EXE="dist/Instalar-GestorAulas-v${VERSION}.exe"
 
