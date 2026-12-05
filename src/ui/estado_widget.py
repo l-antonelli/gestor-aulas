@@ -1,20 +1,21 @@
-"""Conciliación entre el valor de un control y el valor en la base.
+"""Que cada control muestre lo que hay en la base tras cualquier acción.
 
-Un control de Streamlit con `key` conserva su valor en `session_state`
-aunque la base cambie por otro camino (otra sesión, otra página). Sin
-conciliar, la pantalla muestra el valor viejo y, al aplicar, se pisa el
-cambio ajeno.
+Un control de Streamlit con `key` tiene dos copias de su valor: la del
+servidor (`session_state`) y la del navegador. Si el servidor vuelve a crear
+el control con `index=`/`value=` (porque la acción terminó en `st.rerun()`
+antes de dibujarlo, porque la clave se limpió, etc.), el navegador sigue
+mostrando el valor viejo aunque el servidor "crea" que muestra el nuevo.
+Sólo asignar `session_state[key]` antes de crear el control le avisa al
+navegador que cambie (campo `set_value` del protocolo).
 
-Para cada control se guarda la *base*: el valor de la base que la persona
-vio la última vez que el control estuvo sincronizado. Con eso, en cada
-render se distingue:
+Por eso cada control se concilia con la base ANTES de crearlo y se le
+asigna siempre el valor de la base, salvo que la persona lo haya editado y
+todavía no aplicó (cambio pendiente). Para distinguir "lo editó" de "quedó
+viejo" se guarda la *base vista*: el valor de la base con el que el control
+quedó sincronizado la última vez.
 
-- el control no se tocó y la base cambió -> se refresca al valor nuevo;
-- la persona lo editó y la base no cambió -> edición pendiente normal;
-- la persona lo editó y la base cambió debajo -> conflicto: no se pisa.
-
-`reconciliar_widget` debe llamarse ANTES de crear el control en esa
-corrida: Streamlit no deja escribir `session_state[key]` después.
+Los controles se crean SIN `index=`/`value=`: el valor sale siempre de
+`session_state` (si no, Streamlit avisa que el control tiene dos valores).
 """
 
 from __future__ import annotations
@@ -24,22 +25,22 @@ from typing import Any, MutableMapping
 _FALTA = object()
 
 
-def registrar_base(base: MutableMapping, key: str, valor_db: Any) -> None:
-    """Anota el valor de la base de un control recién creado (sin pisar uno previo)."""
-    base.setdefault(key, valor_db)
-
-
 def reconciliar_widget(
     estado: MutableMapping, base: MutableMapping, key: str, valor_db: Any,
 ) -> str:
-    """Concilia `estado[key]` con `valor_db` y devuelve qué pasó.
+    """Deja `estado[key]` mostrando la base (o el cambio pendiente) y dice qué pasó.
 
-    Resultados: ``"nuevo"`` (el control todavía no existe: usará el valor de
-    la base), ``"sincronizado"``, ``"refrescado"`` (se actualizó el estado),
-    ``"editado"`` (edición pendiente) o ``"conflicto"`` (la base cambió
-    debajo de una edición: el estado no se toca).
+    Resultados: ``"nuevo"`` (el control todavía no existía: se fija al valor de
+    la base), ``"sincronizado"``, ``"refrescado"`` (la base cambió y el control
+    no se había tocado: se actualiza), ``"editado"`` (cambio pendiente de la
+    persona: se respeta) o ``"reemplazado"`` (había un cambio pendiente pero la
+    base cambió por otra acción: gana la base).
+
+    Hay que llamarla ANTES de crear el control en esa corrida: Streamlit no
+    deja escribir `session_state[key]` después.
     """
     if key not in estado:
+        estado[key] = valor_db
         base[key] = valor_db
         return "nuevo"
     visto = base.get(key, _FALTA)
@@ -55,4 +56,6 @@ def reconciliar_widget(
         return "refrescado"
     if visto == valor_db:
         return "editado"
-    return "conflicto"
+    estado[key] = valor_db
+    base[key] = valor_db
+    return "reemplazado"

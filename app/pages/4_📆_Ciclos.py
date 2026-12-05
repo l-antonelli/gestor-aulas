@@ -717,27 +717,22 @@ with tab_dictados:
                 skipped_razones = {sm.materia_codigo: sm.razon for sm in skipped_list}
 
             # =========================================================
-            # Conciliar los controles con la base (valores viejos)
+            # Que los controles muestren lo que hay en la base
             # =========================================================
             #
-            # Un selector con `key` conserva su valor en session_state
-            # aunque la base cambie por otro camino (otra sesión, una
-            # acción masiva, otra página): Streamlit ignora `index=` si la
-            # clave ya existe. Antes eso mostraba el valor viejo y "Aplicar
-            # cambios" lo escribía de vuelta pisando el cambio ajeno.
-            #
-            # Ahora, para cada selector que ya existe, `reconciliar_widget`
-            # compara tres valores: el actual del control, el de la base y
-            # el de la base que la persona vio (`_ciclos_base`):
-            #   - no lo tocó y la base cambió -> se refresca al valor nuevo;
-            #   - lo editó y la base no cambió -> pendiente normal;
-            #   - lo editó y la base cambió debajo -> conflicto: no se pisa.
-            # Tiene que correr ANTES de crear los selectores y de calcular
-            # los pendientes. Reemplaza al viejo flag `dict_resync_pending`,
-            # que sólo cubría las acciones masivas de esta sesión.
+            # Un selector con `key` tiene una copia del valor en el servidor
+            # (session_state) y otra en el navegador. Tras una acción que
+            # cambió la base (Omitir/Promover en regla, Aplicar, Descartar,
+            # Crear dictados...) el selector se vuelve a crear, pero si no se
+            # le asigna el valor explícitamente el navegador sigue mostrando
+            # el viejo hasta navegar a otra página. `reconciliar_widget`
+            # (src/ui/estado_widget.py) se lo asigna: la base siempre gana,
+            # salvo un cambio pendiente de la persona (selector tocado y sin
+            # aplicar). Tiene que correr ANTES de crear los selectores y de
+            # calcular los pendientes. Reemplaza al viejo flag
+            # `dict_resync_pending`.
             st.session_state.pop("dict_resync_pending", None)
             _ciclos_base: dict = st.session_state.setdefault("_ciclos_base", {})
-            _conflictos: dict[str, tuple] = {}
             _dictado_id_to_db = {d.id: d for d in dictados}
             _materia_to_db = {m.codigo: m for m in mats}
             for _k in list(st.session_state.keys()):
@@ -766,11 +761,9 @@ with tab_dictados:
                     )
                 else:
                     continue
-                _visto = _ciclos_base.get(_k)
-                if reconciliar_widget(
+                reconciliar_widget(
                     st.session_state, _ciclos_base, _k, _db_lbl,
-                ) == "conflicto":
-                    _conflictos[_k] = (_visto, _db_lbl)
+                )
 
             if not items_by_carrera and not items_comunes_by_mat:
                 st.info(
@@ -1027,7 +1020,6 @@ with tab_dictados:
                                 "actual": _curr_lbl,
                                 "nuevo": _new_lbl,
                                 "key": _k,
-                                "conflicto": _k in _conflictos,
                             })
                     elif _k.startswith("rec_mat_") and len(parts) >= 5:
                         _mc = "_".join(parts[4:])
@@ -1048,7 +1040,6 @@ with tab_dictados:
                                 "actual": _curr_lbl,
                                 "nuevo": _new_lbl,
                                 "key": _k,
-                                "conflicto": _k in _conflictos,
                             })
                 # Deduplicar por (tipo, dictado_id|materia_codigo) — cuando
                 # una misma materia se renderea en múltiples expanders
@@ -1104,22 +1095,7 @@ with tab_dictados:
                             "Atributo": _attr_lbl,
                             "Actual": _act,
                             "Nuevo": _new,
-                            "Estado": (
-                                "⚠️ cambió en la base: no se aplica"
-                                if p.get("conflicto") else "Pendiente"
-                            ),
                         })
-                    _n_conf = sum(1 for p in _pendientes if p.get("conflicto"))
-                    if _n_conf:
-                        st.warning(
-                            f"⚠️ {_n_conf} cambio(s) tuyo(s) chocan con algo "
-                            "que cambió en la base desde que abriste la "
-                            "página (otra sesión u otra pantalla). No se "
-                            "van a aplicar, para no pisar ese cambio: al "
-                            "apretar el botón el selector vuelve al valor "
-                            "actual de la base. Si todavía lo querés, "
-                            "elegilo de nuevo y aplicá."
-                        )
                     st.dataframe(
                         _rows_pend,
                         use_container_width=True,
@@ -1135,13 +1111,8 @@ with tab_dictados:
                         ):
                             _ok = 0
                             _fail: list[str] = []
-                            _chocan: list[dict] = []
                             with next(get_session()) as _ds:
                                 for p in _pendientes:
-                                    # Choque con otra sesión: no se pisa.
-                                    if p.get("conflicto"):
-                                        _chocan.append(p)
-                                        continue
                                     try:
                                         if p["tipo"] == "virtual":
                                             # `nuevo` es label del
@@ -1154,25 +1125,6 @@ with tab_dictados:
                                                     else False
                                                 )
                                             )
-                                            # Re-lectura justo antes de
-                                            # escribir: si cambió desde
-                                            # que se armó la lista, no se
-                                            # pisa.
-                                            _dd_now = _ds.get(
-                                                DictadoDB, p["dictado_id"],
-                                            )
-                                            _lbl_now = (
-                                                "Heredar" if _dd_now is None
-                                                or _dd_now.virtual is None
-                                                else (
-                                                    "Virtual"
-                                                    if _dd_now.virtual
-                                                    else "Presencial"
-                                                )
-                                            )
-                                            if _lbl_now != p["actual"]:
-                                                _chocan.append(p)
-                                                continue
                                             update_dictado(
                                                 _ds, p["dictado_id"],
                                                 virtual=_new_v,
@@ -1190,18 +1142,6 @@ with tab_dictados:
                                                 p["materia_codigo"],
                                             )
                                             if _m_db is not None:
-                                                _lbl_now = (
-                                                    "Según Carrera"
-                                                    if _m_db.dicta_recursado is None
-                                                    else (
-                                                        "Sí"
-                                                        if _m_db.dicta_recursado
-                                                        else "No"
-                                                    )
-                                                )
-                                                if _lbl_now != p["actual"]:
-                                                    _chocan.append(p)
-                                                    continue
                                                 _m_db.dicta_recursado = _new_val
                                                 _ds.add(_m_db)
                                                 _ds.commit()
@@ -1217,12 +1157,6 @@ with tab_dictados:
                             for p in _pendientes:
                                 st.session_state.pop(p["key"], None)
                                 _ciclos_base.pop(p["key"], None)
-                            if _chocan:
-                                st.toast(
-                                    f"⚠️ {len(_chocan)} cambio(s) no se "
-                                    "aplicaron: otra sesión los cambió en la "
-                                    "base. Se muestra el valor actual.",
-                                )
                             if _fail:
                                 st.error(
                                     f"{_ok} aplicados, {len(_fail)} con "
@@ -1348,8 +1282,9 @@ with tab_dictados:
                     if d is not None else ""
                 )
                 _rec_key = f"rec_mat_{key_ns}_{carrera_cod}_{mat.codigo}"
-                # Registrar con qué valor de la base nace cada control (si
-                # ya existía, la pre-pasada de arriba lo concilió).
+                # Dejar cada control con el valor de la base ANTES de
+                # crearlo (si ya existía, la pre-pasada de arriba lo
+                # concilió). Sin `index=`: el valor sale de session_state.
                 reconciliar_widget(
                     st.session_state, _ciclos_base, _rec_key,
                     "Según Carrera" if mat.dicta_recursado is None
@@ -1437,7 +1372,6 @@ with tab_dictados:
                     st.selectbox(
                         "📚 Recursado (materia)",
                         options=_rec_options,
-                        index=_curr_idx,
                         key=_rec_key,
                         label_visibility="visible",
                         help=(
@@ -1494,7 +1428,6 @@ with tab_dictados:
                         st.selectbox(
                             "📆 Virtual (este ciclo)",
                             options=_vir_options,
-                            index=_curr_v_idx,
                             key=_virtual_key,
                             label_visibility="visible",
                             help=(
@@ -1596,26 +1529,18 @@ with tab_dictados:
                             st.markdown("**⚙️ Configuración**")
                             _cc1, _cc2 = st.columns(2)
                             with _cc1:
-                                # Valor viejo en pantalla: este control
-                                # escribe al instante cuando difiere de la
-                                # base, así que un valor viejo revertiría un
-                                # cambio ajeno sin que nadie lo toque.
+                                # Este control escribe al instante cuando
+                                # difiere de la base: se concilia antes de
+                                # crearlo para que muestre la base y un
+                                # valor viejo no la pise.
                                 _tk = f"cfg_carr_rec_{carrera_cod}"
-                                if reconciliar_widget(
+                                reconciliar_widget(
                                     st.session_state, _ciclos_base, _tk,
                                     _carr.dicta_recursado,
-                                ) == "conflicto":
-                                    st.session_state[_tk] = _carr.dicta_recursado
-                                    _ciclos_base[_tk] = _carr.dicta_recursado
-                                    st.toast(
-                                        f"⚠️ {carrera_cod}: otra sesión cambió "
-                                        "'dicta recursado' en la base; se "
-                                        "muestra el valor actual."
-                                    )
+                                )
                                 _new_rec = st.toggle(
                                     "🎓 Carrera dicta recursado (todos los ciclos)",
-                                    value=_carr.dicta_recursado,
-                                    key=f"cfg_carr_rec_{carrera_cod}",
+                                    key=_tk,
                                     help=(
                                         "Atributo de la CARRERA: vale para "
                                         "todos los ciclos y se guarda al "
@@ -1649,32 +1574,21 @@ with tab_dictados:
                                 _curr_pv_id = _current_pv_by_carrera.get(carrera_cod)
                                 if len(_avail) > 1:
                                     _pv_options = {pv.id: pv.nombre for pv in _avail}
-                                    _pv_idx = (
-                                        list(_pv_options.keys()).index(_curr_pv_id)
-                                        if _curr_pv_id in _pv_options else 0
-                                    )
-                                    # Igual que el interruptor: un valor
-                                    # viejo dispararía un cambio de plan
-                                    # (con borrado de huérfanos) sin que
-                                    # nadie lo pida.
+                                    # Igual que el interruptor: se concilia
+                                    # antes de crearlo (un valor viejo
+                                    # dispararía un cambio de plan, con
+                                    # borrado de huérfanos).
                                     _pk = f"cfg_carr_pv_{carrera_cod}"
-                                    if reconciliar_widget(
-                                        st.session_state, _ciclos_base, _pk,
-                                        _curr_pv_id,
-                                    ) == "conflicto":
-                                        st.session_state[_pk] = _curr_pv_id
-                                        _ciclos_base[_pk] = _curr_pv_id
-                                        st.toast(
-                                            f"⚠️ {carrera_cod}: otra sesión "
-                                            "cambió el plan asignado; se "
-                                            "muestra el valor actual."
+                                    if _curr_pv_id in _pv_options:
+                                        reconciliar_widget(
+                                            st.session_state, _ciclos_base,
+                                            _pk, _curr_pv_id,
                                         )
                                     _new_pv = st.selectbox(
                                         "Plan asignado al ciclo",
                                         options=list(_pv_options.keys()),
-                                        index=_pv_idx,
                                         format_func=lambda x: _pv_options[x],
-                                        key=f"cfg_carr_pv_{carrera_cod}",
+                                        key=_pk,
                                         help=(
                                             "Cambiar la versión del plan asignada "
                                             "a esta carrera en este ciclo. Las "

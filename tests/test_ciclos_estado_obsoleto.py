@@ -1,13 +1,18 @@
-"""Valores viejos en la página de Ciclos (D-029, B1).
+"""Valores viejos en la página de Ciclos (D-029 B1, reencuadrado por D-032).
 
-Un control con `key` conserva su valor en `session_state` aunque la base
-cambie por otro camino (otra sesión, otra página). Antes eso mostraba el
-valor viejo y, peor, "Aplicar cambios" (o el interruptor de la carrera)
-lo escribía de vuelta pisando el cambio ajeno.
+Criterio: tras cualquier acción, cada control muestra lo que hay en la base.
 
-Regla nueva: el control muestra siempre el valor de la base salvo que la
-persona lo haya editado en esta sesión; si la base cambió debajo de una
-edición, no se pisa: se avisa y el control vuelve al valor de la base.
+Causa real (reproducida en el navegador): un control con `key` cuya clave ya
+no está en `session_state` (por ejemplo porque la acción terminó en
+`st.rerun()` antes de dibujarlo) se vuelve a crear con `index=`/`value=`,
+pero el navegador conserva el valor viejo de ese control: el servidor cree
+que muestra "No" y la pantalla sigue en "Según Carrera". Sólo asignar
+`session_state[key]` antes de crear el control le avisa al navegador
+(`set_value` del protocolo). AppTest no ve el navegador, así que los tests
+miran ese indicador.
+
+El cambio pendiente de la persona (selector tocado y sin aplicar) se
+conserva, salvo que otra acción cambie la base: entonces gana la base.
 """
 
 from __future__ import annotations
@@ -27,7 +32,7 @@ from src.database.models import (
     PlanCarreraVersionDB, PlanEstudioDB, SedeDB,
 )
 from src.services.dictado_service import create_dictados_for_ciclo
-from src.ui.estado_widget import reconciliar_widget, registrar_base
+from src.ui.estado_widget import reconciliar_widget
 
 PAGINA = str(
     Path(__file__).resolve().parents[1] / "app" / "pages" / "4_📆_Ciclos.py"
@@ -40,10 +45,11 @@ SELLO = "SIN_BASE"
 # ---------------------------------------------------------------------------
 
 class TestReconciliarWidget:
-    def test_clave_nueva_registra_la_base_y_no_toca_el_estado(self):
+    def test_clave_nueva_se_fija_al_valor_de_la_base(self):
         estado, base = {}, {}
         assert reconciliar_widget(estado, base, "k", "No") == "nuevo"
-        assert base == {"k": "No"} and estado == {}
+        # Fijarla explícitamente es lo que obliga al navegador a mostrarla.
+        assert estado == {"k": "No"} and base == {"k": "No"}
 
     def test_sin_cambios_en_la_base_queda_sincronizado(self):
         estado, base = {"k": "No"}, {"k": "No"}
@@ -59,11 +65,10 @@ class TestReconciliarWidget:
         assert reconciliar_widget(estado, base, "k", "Según Carrera") == "editado"
         assert estado["k"] == "Sí"
 
-    def test_base_cambio_debajo_de_una_edicion_es_conflicto(self):
+    def test_si_la_base_cambia_debajo_de_una_edicion_gana_la_base(self):
         estado, base = {"k": "Sí"}, {"k": "Según Carrera"}
-        assert reconciliar_widget(estado, base, "k", "No") == "conflicto"
-        assert estado["k"] == "Sí"  # no se pisa lo que escribió la persona
-        assert base["k"] == "Según Carrera"  # la base vista no se mueve
+        assert reconciliar_widget(estado, base, "k", "No") == "reemplazado"
+        assert estado["k"] == "No" and base["k"] == "No"
 
     def test_la_edicion_que_coincide_con_la_base_nueva_queda_sincronizada(self):
         estado, base = {"k": "No"}, {"k": "Según Carrera"}
@@ -74,12 +79,6 @@ class TestReconciliarWidget:
         estado, base = {"k": "Sí"}, {}
         assert reconciliar_widget(estado, base, "k", "Según Carrera") == "editado"
         assert base["k"] == "Según Carrera"
-
-    def test_registrar_base_no_pisa_una_base_existente(self):
-        base = {"k": "A"}
-        registrar_base(base, "k", "B")
-        registrar_base(base, "otra", "C")
-        assert base == {"k": "A", "otra": "C"}
 
 
 # ---------------------------------------------------------------------------
@@ -180,7 +179,7 @@ def test_si_otra_sesion_cambia_la_base_el_selector_muestra_el_valor_nuevo(base_t
     assert not _pendientes(at)
 
 
-def test_aplicar_cambios_no_pisa_lo_que_cambio_otra_sesion(base_temporal):
+def test_si_la_base_cambia_debajo_de_un_cambio_pendiente_gana_la_base(base_temporal):
     eng, _ = base_temporal
     at = _abrir()
     _rec(at).select("Sí")
@@ -188,14 +187,9 @@ def test_aplicar_cambios_no_pisa_lo_que_cambio_otra_sesion(base_temporal):
     assert _pendientes(at)
     _otra_sesion(eng, lambda s: setattr(s.get(MateriaDB, "M1"), "dicta_recursado", False))
     at.run()
-    assert _pendientes(at)
-    assert "cambió en la base" in _textos(at)
-    at.button(key="btn_apply_batch_pending").click()
-    at.run()
-    assert _materia(eng).dicta_recursado is False  # no se pisó
-    assert _rec(at).value == "No"  # el control vuelve al valor de la base
+    assert _rec(at).value == "No"
     assert not _pendientes(at)
-    assert "otra sesión" in _textos(at)
+    assert _materia(eng).dicta_recursado is False
 
 
 def test_la_edicion_normal_sigue_aplicandose(base_temporal):
@@ -210,10 +204,10 @@ def test_la_edicion_normal_sigue_aplicandose(base_temporal):
     assert not _pendientes(at)
 
 
-def test_virtual_tampoco_pisa_cambios_ajenos(base_temporal):
+def test_virtual_tambien_muestra_la_base_tras_un_cambio(base_temporal):
     eng, _ = base_temporal
-    # (Se usa True porque la migración de `init_db()` normaliza a "Heredar"
-    # los dictados cuyo valor coincide con el de la materia, que acá es False.)
+    # (Se usa True porque la migración de `init_db()` normaliza a "Heredar" los
+    # dictados cuyo valor coincide con el de la materia, que acá es False.)
     at = _abrir()
     _virt(at).select("Presencial")
     at.run()
@@ -221,14 +215,11 @@ def test_virtual_tampoco_pisa_cambios_ajenos(base_temporal):
         s.exec(select(DictadoDB)).first(), "virtual", True,
     ))
     at.run()
-    at.button(key="btn_apply_batch_pending").click()
-    at.run()
-    with Session(eng) as s:
-        assert s.exec(select(DictadoDB)).first().virtual is True
     assert _virt(at).value == "Virtual"
+    assert not _pendientes(at)
 
 
-def test_el_interruptor_de_la_carrera_no_revierte_un_cambio_ajeno(base_temporal):
+def test_el_interruptor_de_la_carrera_no_revierte_un_cambio_de_la_base(base_temporal):
     eng, _ = base_temporal
     at = _abrir()
     assert at.toggle(key="cfg_carr_rec_K").value is True
@@ -258,10 +249,10 @@ def test_el_selector_de_plan_no_cambia_el_plan_por_un_valor_viejo(base_temporal)
     assert at.selectbox(key="cfg_carr_pv_K").value == ids["pv2"]
 
 
-def test_tras_omitir_en_regla_el_selector_se_actualiza_sin_salir_de_la_pagina(base_temporal):
-    """Regresión del síntoma: 'al pasar algo a regla no se ve el valor'."""
+@pytest.fixture
+def con_materia_sin_dictado(base_temporal):
+    """M2: materia del 2C en un ciclo 1C todavía sin dictado (aparece en el panel)."""
     eng, ids = base_temporal
-    # M2: materia del 2C en un ciclo 1C que todavía no tiene dictado.
     with Session(eng) as s:
         s.add(MateriaDB(codigo="M2", nombre="Materia 2", periodo="cuatrimestral", active=True))
         s.flush()
@@ -270,14 +261,88 @@ def test_tras_omitir_en_regla_el_selector_se_actualiza_sin_salir_de_la_pagina(ba
             carrera_codigo="K", anio_plan=1, cuatrimestre_plan="2C",
         ))
         s.commit()
-    at = _abrir()
-    sel = lambda: next(
+    return eng
+
+
+def _rec_m2(at: AppTest):
+    return next(
         s for s in at.selectbox
         if s.key and s.key.startswith("rec_mat_") and s.key.endswith("_M2")
     )
-    assert sel().value == "Según Carrera"
+
+
+def test_tras_omitir_en_regla_el_selector_se_actualiza_sin_salir_de_la_pagina(con_materia_sin_dictado):
+    """El síntoma: 'omití una regla y el selector de Recursado sigue con el valor viejo'."""
+    eng = con_materia_sin_dictado
+    at = _abrir()
+    assert _rec_m2(at).value == "Según Carrera"
     at.button(key="btn_skip_rule_2026-1C_M2").click()
     at.run()
     with Session(eng) as s:
         assert s.get(MateriaDB, "M2").dicta_recursado is False
-    assert sel().value == "No"
+    assert _rec_m2(at).value == "No"
+    # Sin esto el navegador sigue mostrando "Según Carrera" (ver docstring).
+    assert _rec_m2(at).proto.set_value is True
+
+
+def test_tras_promover_a_regla_tambien(con_materia_sin_dictado):
+    eng = con_materia_sin_dictado
+    at = _abrir()
+    at.button(key="btn_skip_rule_2026-1C_M2").click()
+    at.run()
+    # Una segunda acción sobre la misma materia (otro valor) vuelve a reflejarse.
+    with Session(eng) as s:
+        s.get(MateriaDB, "M2").dicta_recursado = None
+        s.commit()
+    at.run()
+    assert _rec_m2(at).value == "Según Carrera"
+    assert _rec_m2(at).proto.set_value is True
+
+
+def test_una_accion_del_panel_gana_sobre_un_cambio_pendiente_de_esa_materia(con_materia_sin_dictado):
+    eng = con_materia_sin_dictado
+    at = _abrir()
+    _rec_m2(at).select("Sí")
+    at.run()
+    assert _pendientes(at)
+    at.button(key="btn_skip_rule_2026-1C_M2").click()
+    at.run()
+    assert _rec_m2(at).value == "No"
+    assert not _pendientes(at)
+    with Session(eng) as s:
+        assert s.get(MateriaDB, "M2").dicta_recursado is False
+
+
+def test_descartar_cambios_vuelve_a_mostrar_la_base(base_temporal):
+    at = _abrir()
+    _rec(at).select("Sí")
+    at.run()
+    assert _pendientes(at)
+    at.button(key="btn_discard_batch_pending").click()
+    at.run()
+    assert _rec(at).value == "Según Carrera"
+    assert _rec(at).proto.set_value is True
+    assert not _pendientes(at)
+
+
+def test_tras_aplicar_cambios_el_selector_muestra_lo_aplicado(base_temporal):
+    eng, _ = base_temporal
+    at = _abrir()
+    _rec(at).select("No")
+    at.run()
+    at.button(key="btn_apply_batch_pending").click()
+    at.run()
+    assert _materia(eng).dicta_recursado is False
+    assert _rec(at).value == "No"
+    assert _rec(at).proto.set_value is True
+    assert not _pendientes(at)
+
+
+def test_el_interruptor_de_la_carrera_se_actualiza_al_instante(base_temporal):
+    eng, _ = base_temporal
+    at = _abrir()
+    at.toggle(key="cfg_carr_rec_K").set_value(False)
+    at.run()
+    with Session(eng) as s:
+        assert s.get(CarreraDB, "K").dicta_recursado is False
+    assert at.toggle(key="cfg_carr_rec_K").value is False
