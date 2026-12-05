@@ -349,9 +349,9 @@ def diagnose_infeasibility(
             if es_r10:
                 razon = (
                     "ningún aula admisible por R8 (restricción de "
-                    "sede por carrera/materia). Revisá las sedes "
-                    "habilitadas para la carrera o la sede default "
-                    f"para materias comunes ({h.materia_codigo})."
+                    "sede por grupo de materias). Revisá las sedes "
+                    "admisibles del grupo de la materia "
+                    f"({h.materia_codigo})."
                 )
             elif h.tipo_clase == "laboratorio":
                 razon = (
@@ -1020,7 +1020,7 @@ def compute_heatmap_demanda_oferta(
 
 
 # =============================================================================
-# Impacto de R8 (restriccion de sede por carrera)
+# Impacto de R8 (restriccion de sede por grupo de materias)
 # =============================================================================
 
 def sede_preferida_desde_sets(
@@ -1095,7 +1095,6 @@ def sede_preferida_para_horario(
         sedes_admisibles=sedes_admisibles_por_materia.get(materia_codigo),
         aula_sede_id=aula_sede_id,
     )
-    return sorted(admis)[0]
 
 
 def compute_heatmap_por_sede(

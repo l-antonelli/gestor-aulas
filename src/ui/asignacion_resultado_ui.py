@@ -1320,8 +1320,8 @@ def _render_heatmap_por_sede(
     if not sedes_con_demanda:
         st.info(
             "Ninguna sede tiene demanda con la configuración actual "
-            "de sedes admisibles. Revisá las sedes habilitadas para "
-            "cada carrera."
+            "de sedes admisibles. Revisá los grupos de materias "
+            "(Materias → Grupos de materias)."
         )
         return
 
