@@ -85,3 +85,131 @@ def test_lanzador_arranca_la_app_como_start_bat(lanzador):
     assert "--server.port=8501" in lanzador
     assert 'set "UV_BIN=%~dp0bin\\uv.exe"' in lanzador
     assert 'cd /d "%~dp0"' in lanzador
+
+
+# ---------------------------------------------------------------------------
+# Script de Inno Setup y script de build
+# ---------------------------------------------------------------------------
+
+ISS = RAIZ / "installer" / "gestor-aulas.iss"
+BUILD = RAIZ / "scripts" / "build_installer.sh"
+
+
+@pytest.fixture(scope="module")
+def iss():
+    assert ISS.is_file(), f"falta {ISS.relative_to(RAIZ)}"
+    return ISS.read_text(encoding="utf-8")
+
+
+@pytest.fixture(scope="module")
+def build():
+    assert BUILD.is_file(), f"falta {BUILD.relative_to(RAIZ)}"
+    return BUILD.read_text(encoding="utf-8")
+
+
+def _linea(iss, clave):
+    m = re.search(rf"^{clave}=(.*)$", iss, re.M)
+    assert m, f"el .iss no define {clave}="
+    return m.group(1).strip()
+
+
+def test_iss_instala_por_usuario_sin_pedir_admin(iss):
+    assert _linea(iss, "PrivilegesRequired") == "lowest"
+    assert _linea(iss, "DefaultDirName") == r"{localappdata}\Programs\GestorAulas"
+
+
+def test_iss_carpeta_fija_para_poder_borrar_la_app_sin_riesgo(iss):
+    # Con la carpeta fija, desinstalar puede borrar {app} completo.
+    assert _linea(iss, "DisableDirPage") == "yes"
+
+
+def test_iss_appid_fijo_para_que_reinstalar_actualice(iss):
+    assert re.fullmatch(
+        r"\{\{[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}\}", _linea(iss, "AppId")
+    )
+
+
+def test_iss_version_viene_de_afuera_no_esta_escrita_a_mano(iss):
+    assert re.search(r"#ifndef\s+AppVersion\s*\n\s*#error", iss)
+    assert _linea(iss, "AppVersion") == "{#AppVersion}"
+    assert not re.search(r"^#define\s+AppVersion", iss, re.M)
+
+
+def test_iss_solo_64_bits_porque_uv_exe_es_x86_64(iss):
+    assert _linea(iss, "ArchitecturesAllowed") == "x64compatible"
+
+
+def test_iss_idioma_espanol(iss):
+    assert re.search(r'Name:\s*"spanish";\s*MessagesFile:\s*"compiler:Languages\\Spanish\.isl"', iss)
+
+
+def test_iss_no_lleva_binarios_de_macos_ni_los_lanzadores_del_zip(iss):
+    m = re.search(r"Excludes:\s*\"([^\"]+)\"", iss)
+    assert m, "falta Excludes en [Files]"
+    excluidos = m.group(1).split(",")
+    # `\.git` es un archivo (no un directorio) cuando se arma desde un worktree
+    # y build_portable_zip.sh sólo excluye `.git/`.
+    for patron in (
+        r"\bin\uv-macos-*",
+        r"\start.command",
+        r"\start.bat",
+        r"\installer\*",
+        r"\.git",
+    ):
+        assert patron in excluidos, patron
+
+
+def test_iss_instala_el_lanzador_en_la_raiz_de_la_app(iss):
+    # El lanzador usa %~dp0 como raiz de la app: tiene que quedar en {app}.
+    assert re.search(r'Source:\s*"\.\.\\installer\\lanzador\.bat";\s*DestDir:\s*"\{app\}"', iss)
+
+
+def test_iss_accesos_directos_apuntan_al_lanzador(iss):
+    iconos = re.findall(r"^Name:\s*\"\{[^\"]+\}[^\"]*\";.*Filename:\s*\"([^\"]+)\"", iss, re.M)
+    assert iconos, "no hay [Icons]"
+    assert set(iconos) == {r"{app}\lanzador.bat"}
+
+
+def test_iss_desinstalar_conserva_la_base_salvo_que_el_usuario_diga_que_no(iss):
+    # La base vive en {localappdata}\GestorAulas\data (igual que el lanzador).
+    assert r"{localappdata}\GestorAulas" in iss
+    assert "UninstallSilent" in iss, "una desinstalación silenciosa no debe borrar la base"
+    assert "MB_DEFBUTTON2" in iss, "la opción por defecto debe ser conservar la base"
+    # La base nunca se instala ni se borra desde [Files]/[UninstallDelete].
+    secciones = re.split(r"^\[Code\]", iss, flags=re.M)[0]
+    sin_comentarios = "\n".join(
+        l for l in secciones.splitlines() if not l.lstrip().startswith(";")
+    )
+    assert r"GestorAulas\data" not in sin_comentarios
+
+
+def test_iss_desinstalar_borra_el_entorno_virtual_que_crea_uv(iss):
+    assert re.search(r'\[UninstallDelete\][^\[]*Name:\s*"\{app\}"', iss, re.S)
+
+
+def test_build_usa_el_script_del_zip_sin_modificarlo(build):
+    assert "scripts/build_portable_zip.sh" in build
+    assert "pyproject.toml" in build
+
+
+def test_build_pasa_la_version_al_compilador(build):
+    assert "/DAppVersion=" in build
+
+
+def test_build_compila_con_iscc_local_o_con_docker_y_wine(build):
+    assert "iscc" in build
+    assert "docker" in build
+
+
+def test_build_docker_usa_locale_utf8_por_los_emojis_de_las_paginas(build):
+    # Las páginas de Streamlit tienen emojis en el nombre de archivo; con el
+    # locale C de la imagen, Wine falla con "Invalid name".
+    assert "LC_ALL=C.UTF-8" in build
+
+
+def test_build_sintaxis_bash_valida():
+    import subprocess
+
+    assert BUILD.is_file()
+    r = subprocess.run(["bash", "-n", str(BUILD)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
