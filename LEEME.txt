@@ -5,6 +5,13 @@
 Este ZIP contiene todo lo necesario para correr la aplicación en tu
 computadora. NO hace falta instalar Python ni saber programar.
 
+En Windows hay una forma todavía más fácil: en la página de releases
+del proyecto está "Instalar-GestorAulas-vX.Y.Z.exe". Con ese instalador
+no hace falta descomprimir nada ni usar start.bat: deja un acceso
+directo en el menú Inicio y guarda tus datos aparte, así actualizar de
+versión no los pisa. Este ZIP sigue funcionando igual; si lo preferís,
+seguí con los pasos de abajo.
+
 -------------------------------------------------------------------
   Requisitos previos
 -------------------------------------------------------------------

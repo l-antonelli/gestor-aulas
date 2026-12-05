@@ -267,3 +267,59 @@ def test_workflow_acciones_fijadas_a_una_version_mayor(wf):
     assert usos, "no usa ninguna acción"
     for uso in usos:
         assert re.fullmatch(r"[\w./-]+@v\d+", uso), uso
+
+
+# ---------------------------------------------------------------------------
+# Documentación (README y LEEME.txt)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def readme():
+    return (RAIZ / "README.md").read_text(encoding="utf-8")
+
+
+@pytest.fixture(scope="module")
+def leeme():
+    return (RAIZ / "LEEME.txt").read_text(encoding="utf-8")
+
+
+def test_readme_explica_el_instalador_de_windows(readme):
+    assert "Instalar-GestorAulas-vX.Y.Z.exe" in readme
+    assert "SmartScreen" in readme, "hay que documentar el aviso por no estar firmado"
+    assert "Más información" in readme and "Ejecutar de todas formas" in readme
+
+
+def test_readme_dice_donde_queda_la_base_y_que_actualizar_no_la_pisa(readme):
+    assert r"%LOCALAPPDATA%\GestorAulas\data" in readme
+    assert "no pisa" in readme
+
+
+def test_readme_sigue_explicando_el_zip_portable(readme):
+    assert "gestor-aulas-vX.Y.Z-portable.zip" in readme
+    assert "start.bat" in readme and "start.command" in readme
+
+
+def test_readme_documenta_como_se_arma_el_instalador(readme):
+    assert "scripts/build_installer.sh" in readme
+    assert "installer/gestor-aulas.iss" in readme
+    assert ".github/workflows/release-instalador.yml" in readme
+
+
+@pytest.mark.parametrize(
+    "ruta",
+    [
+        "scripts/build_installer.sh",
+        "scripts/build_portable_zip.sh",
+        "installer/gestor-aulas.iss",
+        "installer/lanzador.bat",
+        ".github/workflows/release-instalador.yml",
+    ],
+)
+def test_readme_menciona_solo_archivos_que_existen(readme, ruta):
+    assert (RAIZ / ruta).is_file()
+
+
+def test_leeme_avisa_que_hay_instalador_y_mantiene_las_instrucciones_del_zip(leeme):
+    assert "Instalar-GestorAulas" in leeme
+    assert "start.bat" in leeme and "start.command" in leeme
