@@ -25,6 +25,7 @@ from src.services.dictado_service import (
 )
 from src.services.crud_services import carrera_service
 from src.ui.divergencias_panel import render_panel_divergencias
+from src.ui.estado_widget import reconciliar_widget
 
 init_db()
 
@@ -716,64 +717,60 @@ with tab_dictados:
                 skipped_razones = {sm.materia_codigo: sm.razon for sm in skipped_list}
 
             # =========================================================
-            # Resync de session_state tras operaciones bulk
+            # Conciliar los controles con la base (valores viejos)
             # =========================================================
             #
-            # Streamlit retiene los valores del session_state de cada
-            # widget mientras la página vive. Si una operación bulk
-            # (Recalcular, Crear Dictados, bulk activate desde
-            # Validaciones) modificó `DictadoDB.activo`/`.virtual` en
-            # DB sin pasar por el flujo del checkbox, el session_state
-            # queda stuck con el valor viejo. El siguiente render del
-            # toggle muestra ese valor stuck (Streamlit ignora
-            # `value=` cuando hay session_state), divergiendo del
-            # badge que sí lee de DB.
+            # Un selector con `key` conserva su valor en session_state
+            # aunque la base cambie por otro camino (otra sesión, una
+            # acción masiva, otra página): Streamlit ignora `index=` si la
+            # clave ya existe. Antes eso mostraba el valor viejo y "Aplicar
+            # cambios" lo escribía de vuelta pisando el cambio ajeno.
             #
-            # NO podemos hacer este resync siempre: en un render
-            # normal, después de que el usuario toca un toggle,
-            # session_state ≠ DB es esperado (el toggle entra al batch
-            # de "Cambios pendientes"). Si borráramos session_state
-            # ahí, perderíamos el cambio del usuario.
-            #
-            # Solución: cada operación bulk setea un flag
-            # `dict_resync_pending=True` antes del st.rerun(). En el
-            # próximo render lo consumimos: re-sincronizamos
-            # session_state con DB para todos los toggles del ciclo
-            # actual y limpiamos el flag.
-            if st.session_state.pop("dict_resync_pending", False):
-                _dictado_id_to_db = {d.id: d for d in dictados}
-                _materia_to_db = {m.codigo: m for m in mats}
-                for _k in list(st.session_state.keys()):
-                    if not isinstance(_k, str):
+            # Ahora, para cada selector que ya existe, `reconciliar_widget`
+            # compara tres valores: el actual del control, el de la base y
+            # el de la base que la persona vio (`_ciclos_base`):
+            #   - no lo tocó y la base cambió -> se refresca al valor nuevo;
+            #   - lo editó y la base no cambió -> pendiente normal;
+            #   - lo editó y la base cambió debajo -> conflicto: no se pisa.
+            # Tiene que correr ANTES de crear los selectores y de calcular
+            # los pendientes. Reemplaza al viejo flag `dict_resync_pending`,
+            # que sólo cubría las acciones masivas de esta sesión.
+            st.session_state.pop("dict_resync_pending", None)
+            _ciclos_base: dict = st.session_state.setdefault("_ciclos_base", {})
+            _conflictos: dict[str, tuple] = {}
+            _dictado_id_to_db = {d.id: d for d in dictados}
+            _materia_to_db = {m.codigo: m for m in mats}
+            for _k in list(st.session_state.keys()):
+                if not isinstance(_k, str):
+                    continue
+                if _k.startswith("virtual_"):
+                    _d = _dictado_id_to_db.get(_k.rsplit("_", 1)[-1])
+                    if _d is None:
                         continue
-                    if _k.startswith("virtual_"):
-                        _did = _k.rsplit("_", 1)[-1]
-                        _d = _dictado_id_to_db.get(_did)
-                        if _d is not None:
-                            # `d.virtual` es Optional[bool]; el widget
-                            # usa un selectbox de 3 estados.
-                            st.session_state[_k] = (
-                                "Heredar" if _d.virtual is None
-                                else ("Virtual" if _d.virtual else "Presencial")
-                            )
-                    elif _k.startswith("rec_mat_"):
-                        # rec_mat_{ns}_{carrera}_{materia_codigo}
-                        # materia_codigo puede tener underscores; el
-                        # split por "_" no es trivial. Inferimos: la
-                        # materia_codigo es lo que viene después del
-                        # cuarto "_".
-                        parts = _k.split("_", 4)
-                        if len(parts) >= 5:
-                            _mc = parts[4]
-                            _m = _materia_to_db.get(_mc)
-                            if _m is not None:
-                                st.session_state[_k] = (
-                                    "Según Carrera"
-                                    if _m.dicta_recursado is None
-                                    else (
-                                        "Sí" if _m.dicta_recursado else "No"
-                                    )
-                                )
+                    _db_lbl = (
+                        "Heredar" if _d.virtual is None
+                        else ("Virtual" if _d.virtual else "Presencial")
+                    )
+                elif _k.startswith("rec_mat_"):
+                    # rec_mat_{ns}_{carrera}_{materia_codigo}
+                    _parts = _k.split("_", 4)
+                    _m = (
+                        _materia_to_db.get(_parts[4])
+                        if len(_parts) >= 5 else None
+                    )
+                    if _m is None:
+                        continue
+                    _db_lbl = (
+                        "Según Carrera" if _m.dicta_recursado is None
+                        else ("Sí" if _m.dicta_recursado else "No")
+                    )
+                else:
+                    continue
+                _visto = _ciclos_base.get(_k)
+                if reconciliar_widget(
+                    st.session_state, _ciclos_base, _k, _db_lbl,
+                ) == "conflicto":
+                    _conflictos[_k] = (_visto, _db_lbl)
 
             if not items_by_carrera and not items_comunes_by_mat:
                 st.info(
@@ -1030,6 +1027,7 @@ with tab_dictados:
                                 "actual": _curr_lbl,
                                 "nuevo": _new_lbl,
                                 "key": _k,
+                                "conflicto": _k in _conflictos,
                             })
                     elif _k.startswith("rec_mat_") and len(parts) >= 5:
                         _mc = "_".join(parts[4:])
@@ -1050,6 +1048,7 @@ with tab_dictados:
                                 "actual": _curr_lbl,
                                 "nuevo": _new_lbl,
                                 "key": _k,
+                                "conflicto": _k in _conflictos,
                             })
                 # Deduplicar por (tipo, dictado_id|materia_codigo) — cuando
                 # una misma materia se renderea en múltiples expanders
@@ -1105,7 +1104,22 @@ with tab_dictados:
                             "Atributo": _attr_lbl,
                             "Actual": _act,
                             "Nuevo": _new,
+                            "Estado": (
+                                "⚠️ cambió en la base: no se aplica"
+                                if p.get("conflicto") else "Pendiente"
+                            ),
                         })
+                    _n_conf = sum(1 for p in _pendientes if p.get("conflicto"))
+                    if _n_conf:
+                        st.warning(
+                            f"⚠️ {_n_conf} cambio(s) tuyo(s) chocan con algo "
+                            "que cambió en la base desde que abriste la "
+                            "página (otra sesión u otra pantalla). No se "
+                            "van a aplicar, para no pisar ese cambio: al "
+                            "apretar el botón el selector vuelve al valor "
+                            "actual de la base. Si todavía lo querés, "
+                            "elegilo de nuevo y aplicá."
+                        )
                     st.dataframe(
                         _rows_pend,
                         use_container_width=True,
@@ -1121,8 +1135,13 @@ with tab_dictados:
                         ):
                             _ok = 0
                             _fail: list[str] = []
+                            _chocan: list[dict] = []
                             with next(get_session()) as _ds:
                                 for p in _pendientes:
+                                    # Choque con otra sesión: no se pisa.
+                                    if p.get("conflicto"):
+                                        _chocan.append(p)
+                                        continue
                                     try:
                                         if p["tipo"] == "virtual":
                                             # `nuevo` es label del
@@ -1135,6 +1154,25 @@ with tab_dictados:
                                                     else False
                                                 )
                                             )
+                                            # Re-lectura justo antes de
+                                            # escribir: si cambió desde
+                                            # que se armó la lista, no se
+                                            # pisa.
+                                            _dd_now = _ds.get(
+                                                DictadoDB, p["dictado_id"],
+                                            )
+                                            _lbl_now = (
+                                                "Heredar" if _dd_now is None
+                                                or _dd_now.virtual is None
+                                                else (
+                                                    "Virtual"
+                                                    if _dd_now.virtual
+                                                    else "Presencial"
+                                                )
+                                            )
+                                            if _lbl_now != p["actual"]:
+                                                _chocan.append(p)
+                                                continue
                                             update_dictado(
                                                 _ds, p["dictado_id"],
                                                 virtual=_new_v,
@@ -1152,6 +1190,18 @@ with tab_dictados:
                                                 p["materia_codigo"],
                                             )
                                             if _m_db is not None:
+                                                _lbl_now = (
+                                                    "Según Carrera"
+                                                    if _m_db.dicta_recursado is None
+                                                    else (
+                                                        "Sí"
+                                                        if _m_db.dicta_recursado
+                                                        else "No"
+                                                    )
+                                                )
+                                                if _lbl_now != p["actual"]:
+                                                    _chocan.append(p)
+                                                    continue
                                                 _m_db.dicta_recursado = _new_val
                                                 _ds.add(_m_db)
                                                 _ds.commit()
@@ -1166,7 +1216,13 @@ with tab_dictados:
                             # del session_state (por las dudas) con DB.
                             for p in _pendientes:
                                 st.session_state.pop(p["key"], None)
-                            st.session_state["dict_resync_pending"] = True
+                                _ciclos_base.pop(p["key"], None)
+                            if _chocan:
+                                st.toast(
+                                    f"⚠️ {len(_chocan)} cambio(s) no se "
+                                    "aplicaron: otra sesión los cambió en la "
+                                    "base. Se muestra el valor actual.",
+                                )
                             if _fail:
                                 st.error(
                                     f"{_ok} aplicados, {len(_fail)} con "
@@ -1189,6 +1245,7 @@ with tab_dictados:
                         ):
                             for p in _pendientes:
                                 st.session_state.pop(p["key"], None)
+                                _ciclos_base.pop(p["key"], None)
                             st.toast("Cambios descartados.")
                             st.rerun()
 
@@ -1291,6 +1348,19 @@ with tab_dictados:
                     if d is not None else ""
                 )
                 _rec_key = f"rec_mat_{key_ns}_{carrera_cod}_{mat.codigo}"
+                # Registrar con qué valor de la base nace cada control (si
+                # ya existía, la pre-pasada de arriba lo concilió).
+                reconciliar_widget(
+                    st.session_state, _ciclos_base, _rec_key,
+                    "Según Carrera" if mat.dicta_recursado is None
+                    else ("Sí" if mat.dicta_recursado else "No"),
+                )
+                if d is not None:
+                    reconciliar_widget(
+                        st.session_state, _ciclos_base, _virtual_key,
+                        "Heredar" if d.virtual is None
+                        else ("Virtual" if d.virtual else "Presencial"),
+                    )
                 _has_pending = False
                 if d is not None and _virtual_key in st.session_state:
                     _curr_v_lbl = (
@@ -1526,6 +1596,22 @@ with tab_dictados:
                             st.markdown("**⚙️ Configuración**")
                             _cc1, _cc2 = st.columns(2)
                             with _cc1:
+                                # Valor viejo en pantalla: este control
+                                # escribe al instante cuando difiere de la
+                                # base, así que un valor viejo revertiría un
+                                # cambio ajeno sin que nadie lo toque.
+                                _tk = f"cfg_carr_rec_{carrera_cod}"
+                                if reconciliar_widget(
+                                    st.session_state, _ciclos_base, _tk,
+                                    _carr.dicta_recursado,
+                                ) == "conflicto":
+                                    st.session_state[_tk] = _carr.dicta_recursado
+                                    _ciclos_base[_tk] = _carr.dicta_recursado
+                                    st.toast(
+                                        f"⚠️ {carrera_cod}: otra sesión cambió "
+                                        "'dicta recursado' en la base; se "
+                                        "muestra el valor actual."
+                                    )
                                 _new_rec = st.toggle(
                                     "🎓 Carrera dicta recursado (todos los ciclos)",
                                     value=_carr.dicta_recursado,
@@ -1567,6 +1653,22 @@ with tab_dictados:
                                         list(_pv_options.keys()).index(_curr_pv_id)
                                         if _curr_pv_id in _pv_options else 0
                                     )
+                                    # Igual que el interruptor: un valor
+                                    # viejo dispararía un cambio de plan
+                                    # (con borrado de huérfanos) sin que
+                                    # nadie lo pida.
+                                    _pk = f"cfg_carr_pv_{carrera_cod}"
+                                    if reconciliar_widget(
+                                        st.session_state, _ciclos_base, _pk,
+                                        _curr_pv_id,
+                                    ) == "conflicto":
+                                        st.session_state[_pk] = _curr_pv_id
+                                        _ciclos_base[_pk] = _curr_pv_id
+                                        st.toast(
+                                            f"⚠️ {carrera_cod}: otra sesión "
+                                            "cambió el plan asignado; se "
+                                            "muestra el valor actual."
+                                        )
                                     _new_pv = st.selectbox(
                                         "Plan asignado al ciclo",
                                         options=list(_pv_options.keys()),
