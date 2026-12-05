@@ -395,16 +395,16 @@ with tab_dictados:
 
             # --- Create + Sync buttons ---
             st.caption(
-                "**Crear dictados** genera automáticamente los "
-                "dictados del ciclo a partir del plan de estudio y "
-                "las reglas de recursado. Podés apretarlo las "
-                "veces que quieras: si ya existen, no los duplica.\n\n"
-                "**Sincronizar según reglas** revisa los dictados "
-                "existentes contra la configuración actual y "
-                "propone crear los que faltan o borrar los que "
-                "quedaron sueltos (útil después de modificar el "
-                "recursado de una carrera o de cambiar la versión "
-                "del plan)."
+                "**Crear Dictados** sólo agrega los que faltan, a partir "
+                "del plan de estudio y las reglas de recursado; "
+                "nunca borra. Podés apretarlo las veces que quieras: si "
+                "ya existen, no los duplica.\n\n"
+                "**Sincronizar según reglas** muestra una vista previa "
+                "de lo que haría el botón masivo del panel de abajo "
+                "(**⚡ Aplicar todo**): crear los que faltan **y borrar "
+                "los huérfanos** (dictados de materias que ya no están "
+                "en el plan, por ejemplo tras cambiar la versión del "
+                "plan). Si hay huérfanos para borrar, pide confirmar."
             )
             # Drift summary: detecta divergencias (to_create, to_delete,
             # rule_says_skip_but_exists). Se muestra como un warning al
@@ -831,8 +831,9 @@ with tab_dictados:
                     "**Divergencias entre plan y regla** se muestran en "
                     "el panel de arriba con acciones fila-a-fila:\n\n"
                     "- **➕ Materias del plan sin dictado**: la regla "
-                    "actual permite crearlas — apretá `[✅ Crear]` o "
-                    "`[⚡ Aplicar todo]` para que aparezcan.\n"
+                    "actual permite crearlas — apretá `[✅ Crear]` (una) "
+                    "o el botón masivo del panel (todas) para que "
+                    "aparezcan.\n"
                     "- **🗑️ Dictados huérfanos**: existen pero la materia "
                     "ya no está en el plan del ciclo.\n"
                     "- **⚠️ Existen pero la regla dice que no**: "
@@ -841,18 +842,30 @@ with tab_dictados:
                     "o `[⬆️ Promover a regla]` para actualizar la "
                     "política.\n\n"
                     "**En la grilla por carrera** cada fila tiene:\n\n"
-                    "- Selector **Recursado** (Según Carrera / Sí / No) "
-                    "que setea `MateriaDB.dicta_recursado`. Sólo aplica "
-                    "en ciclos futuros; para el actual, sincronizá con "
-                    "🔄.\n"
+                    "- 📚 Selector **Recursado (materia)** (Según Carrera "
+                    "/ Sí / No): es un atributo de la **materia**, vale "
+                    "para **todos los ciclos**, no sólo para éste. "
+                    "Cambiarlo no crea ni borra dictados de este ciclo: "
+                    "para alinearlos usá **🔄 Sincronizar según reglas**.\n"
                     "- Botón **🗑️ Borrar** para eliminar el dictado del "
                     "ciclo.\n"
-                    "- Selector **Virtual** de 3 estados (Heredar / "
-                    "Virtual / Presencial) para el override del "
-                    "dictado. Los horarios individuales pueden también "
-                    "ser marcados como virtuales desde la grilla del "
-                    "plan."
+                    "- 📆 Selector **Virtual (este ciclo)** de 3 estados "
+                    "(Heredar / Virtual / Presencial): es un atributo "
+                    "del **dictado**, vale **sólo para este ciclo**. Los "
+                    "horarios individuales pueden también ser marcados "
+                    "como virtuales desde la grilla del plan.\n\n"
+                    "**Tu cambio se guarda distinto según el control:** "
+                    "los selectores de Recursado y Virtual quedan como "
+                    "*cambios pendientes* hasta que apretes **💾 Aplicar**; "
+                    "los botones del panel y el interruptor de la carrera "
+                    "se guardan al instante."
                 )
+
+            st.caption(
+                "📚 **Recursado (materia)** es un atributo de la materia: "
+                "vale para **todos los ciclos**. 📆 **Virtual (este "
+                "ciclo)** es del dictado: vale **sólo para este ciclo**."
+            )
 
             st.divider()
 
@@ -1064,7 +1077,9 @@ with tab_dictados:
                         f"### ⏳ Cambios pendientes ({len(_pendientes)})"
                     )
                     st.caption(
-                        "Los toggles **no se aplican al instante**: "
+                        "Los selectores de **Recursado (materia, todos los "
+                        "ciclos)** y **Virtual (sólo este ciclo)** **no se "
+                        "aplican al instante**: "
                         "se acumulan acá hasta que apretes "
                         "**💾 Aplicar cambios**. Esto evita que Streamlit "
                         "pierda cambios cuando hacés clicks rápidos "
@@ -1074,11 +1089,11 @@ with tab_dictados:
                     _rows_pend = []
                     for p in _pendientes:
                         if p["tipo"] == "recursado":
-                            _attr_lbl = "Recursado"
+                            _attr_lbl = "Recursado (materia, todos los ciclos)"
                             _act = str(p["actual"])
                             _new = str(p["nuevo"])
                         else:
-                            _attr_lbl = "Virtual"
+                            _attr_lbl = "Virtual (sólo este ciclo)"
                             # `actual` y `nuevo` son labels del selectbox
                             # de 3 estados (Heredar / Virtual / Presencial).
                             _act = str(p["actual"])
@@ -1350,11 +1365,19 @@ with tab_dictados:
                         else (1 if mat.dicta_recursado else 2)
                     )
                     st.selectbox(
-                        "Recursado",
+                        "📚 Recursado (materia)",
                         options=_rec_options,
                         index=_curr_idx,
                         key=_rec_key,
                         label_visibility="visible",
+                        help=(
+                            "Atributo de la MATERIA: vale para todos los "
+                            "ciclos, no sólo para éste. Según Carrera: usa "
+                            "la regla de la carrera. Sí / No: la fuerza "
+                            "para esta materia. Se guarda con 💾 Aplicar "
+                            "cambios y no crea ni borra dictados de este "
+                            "ciclo."
+                        ),
                     )
 
                 if d is not None:
@@ -1399,12 +1422,14 @@ with tab_dictados:
                             else (1 if d.virtual else 2)
                         )
                         st.selectbox(
-                            "Virtual",
+                            "📆 Virtual (este ciclo)",
                             options=_vir_options,
                             index=_curr_v_idx,
                             key=_virtual_key,
                             label_visibility="visible",
                             help=(
+                                "Atributo del DICTADO: vale sólo para este "
+                                "ciclo. "
                                 "Heredar: usa el flag de la materia. "
                                 "Virtual: fuerza a virtual sólo en este "
                                 "ciclo. Presencial: fuerza a presencial "
@@ -1502,17 +1527,20 @@ with tab_dictados:
                             _cc1, _cc2 = st.columns(2)
                             with _cc1:
                                 _new_rec = st.toggle(
-                                    "Carrera dicta recursado",
+                                    "🎓 Carrera dicta recursado (todos los ciclos)",
                                     value=_carr.dicta_recursado,
                                     key=f"cfg_carr_rec_{carrera_cod}",
                                     help=(
-                                        "Si está activo, todas las materias "
-                                        "(obligatorias o de cuatri opuesto) se "
-                                        "crean activas por defecto. Si está "
-                                        "apagado, las del cuatri opuesto a este "
-                                        "ciclo se crean inactivas (salvo que "
-                                        "la materia tenga marcado un "
-                                        "recursado propio que prevalezca)."
+                                        "Atributo de la CARRERA: vale para "
+                                        "todos los ciclos y se guarda al "
+                                        "instante. Si está activo, se crean "
+                                        "los dictados de todas sus materias "
+                                        "(también las del cuatri opuesto). Si "
+                                        "está apagado, las del cuatri opuesto "
+                                        "al del ciclo no se crean (salvo las "
+                                        "compartidas con otras carreras, o "
+                                        "las que tengan marcado un recursado "
+                                        "propio, que prevalece)."
                                     ),
                                 )
                                 if _new_rec != _carr.dicta_recursado:
@@ -1525,8 +1553,9 @@ with tab_dictados:
                                     st.toast(
                                         f"{carrera_cod}: dicta_recursado = "
                                         f"{'Sí' if _new_rec else 'No'}. "
-                                        "Apretá 🔄 Recalcular arriba para alinear "
-                                        "dictados existentes."
+                                        "Vale para todos los ciclos. Apretá "
+                                        "🔄 Sincronizar según reglas arriba "
+                                        "para alinear dictados existentes."
                                     )
                                     st.rerun()
                             with _cc2:
@@ -1548,7 +1577,7 @@ with tab_dictados:
                                             "Cambiar la versión del plan asignada "
                                             "a esta carrera en este ciclo. Las "
                                             "materias del plan nuevo pueden diferir; "
-                                            "tocá 🔄 Recalcular después para alinear."
+                                            "tocá 🔄 Sincronizar según reglas después para alinear."
                                         ),
                                     )
                                     if _curr_pv_id and _new_pv != _curr_pv_id:
@@ -1560,7 +1589,7 @@ with tab_dictados:
                                         if _ok:
                                             st.toast(
                                                 f"Plan de {carrera_cod} cambiado. "
-                                                "Apretá 🔄 Recalcular arriba."
+                                                "Apretá 🔄 Sincronizar según reglas arriba."
                                             )
                                             st.rerun()
                                 elif _avail:

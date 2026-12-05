@@ -18,8 +18,10 @@ las materias/dictados afectados, con acciones fila-a-fila:
   - `[⬆️ Promover a regla]`: setea MateriaDB.dicta_recursado=True para
     que ciclos futuros la creen automaticamente.
 
-Adicionalmente ofrece un boton masivo "Aplicar todo (crear + borrar)"
-que corre `sync_dictados_para_ciclo(apply=True)`.
+Adicionalmente ofrece un boton masivo ("Aplicar todo", "Crear los N
+faltantes" o "Borrar los N huerfanos", segun lo que haya) que corre
+`sync_dictados_para_ciclo(apply=True)`. Si hay huerfanos para borrar pide
+confirmacion en dos pasos.
 """
 
 from __future__ import annotations
@@ -47,6 +49,35 @@ def _fmt_ubicacion(item: dict) -> str:
     if c:
         return c
     return "—"
+
+
+def etiqueta_aplicar_todo(n_create: int, n_delete: int) -> str:
+    """Texto del boton masivo: dice cuantos dictados crea y cuantos borra."""
+    if n_delete == 0:
+        return f"⚡ Crear los {n_create} faltantes"
+    if n_create == 0:
+        return f"⚡ Borrar los {n_delete} huérfanos"
+    return f"⚡ Aplicar todo ({n_create} a crear · {n_delete} a borrar)"
+
+
+def _aplicar_todo(ciclo_id: str, on_change_key: str) -> None:
+    """Corre la sincronizacion (crea faltantes y borra huerfanos)."""
+    with next(get_session()) as _s:
+        with change_context(
+            origin="ui:ciclos",
+            reason=(
+                f"Sincronización masiva del ciclo {ciclo_id} "
+                "desde el panel de divergencias"
+            ),
+        ):
+            res = sync_dictados_para_ciclo(_s, ciclo_id, apply=True)
+    st.session_state[on_change_key] = True
+    st.toast(
+        f"✅ {res.n_changes} cambio(s) aplicado(s): "
+        f"{len(res.to_create)} creado(s), "
+        f"{len(res.to_delete)} borrado(s)."
+    )
+    st.rerun()
 
 
 def render_panel_divergencias(
@@ -87,40 +118,66 @@ def render_panel_divergencias(
     )
 
     # ----- Botón masivo "Aplicar todo" -----
-    _bc1, _bc2, _bc_rest = st.columns([2, 3, 5])
-    with _bc1:
-        if (n_create + n_delete) > 0 and st.button(
-            f"⚡ Aplicar todo ({n_create + n_delete} cambios)",
-            type="primary",
-            key=f"btn_apply_all_divergencias_{ciclo_id}",
-            help=(
-                "Aplica los cambios de 'materias sin dictado' y "
-                "'dictados huérfanos'. NO toca 'existen pero la regla "
-                "dice que no' (esos requieren decisión explícita "
-                "fila por fila)."
-            ),
-        ):
-            with next(get_session()) as _s:
-                with change_context(
-                    origin="ui:ciclos",
-                    reason=(
-                        f"Sincronización masiva del ciclo {ciclo_id} "
-                        "desde el panel de divergencias"
+    st.caption(
+        "**Crear Dictados** (arriba) sólo agrega los dictados que faltan y "
+        "nunca borra. El botón de acá abajo agrega los que faltan **y "
+        "además borra los dictados huérfanos** (los de materias que ya no "
+        "están en el plan del ciclo)."
+    )
+    _confirm_key = f"dict_confirming_apply_all_{ciclo_id}"
+    if (n_create + n_delete) > 0:
+        if n_delete > 0 and st.session_state.get(_confirm_key, False):
+            st.warning(
+                f"⚠️ Vas a **borrar {n_delete} dictado(s) huérfano(s)** de "
+                f"este ciclo (las clases asociadas quedan sin dictado, no "
+                f"se borran) y a crear {n_create}. Esta acción no se puede "
+                "deshacer desde acá."
+            )
+            _k1, _k2, _k_rest = st.columns([2, 1.5, 5])
+            with _k1:
+                if st.button(
+                    f"✅ Confirmar: borrar {n_delete} y crear {n_create}",
+                    type="primary",
+                    key=f"btn_apply_all_confirm_{ciclo_id}",
+                ):
+                    st.session_state[_confirm_key] = False
+                    _aplicar_todo(ciclo_id, on_change_key)
+            with _k2:
+                if st.button(
+                    "🚫 Cancelar",
+                    key=f"btn_apply_all_cancel_{ciclo_id}",
+                ):
+                    st.session_state[_confirm_key] = False
+                    st.rerun()
+        else:
+            _bc1, _bc2, _bc_rest = st.columns([3, 3, 4])
+            with _bc1:
+                if st.button(
+                    etiqueta_aplicar_todo(n_create, n_delete),
+                    type="primary",
+                    key=f"btn_apply_all_divergencias_{ciclo_id}",
+                    help=(
+                        "Crea los dictados de 'materias sin dictado' y "
+                        "borra los 'dictados huérfanos'. NO toca 'existen "
+                        "pero la regla dice que no' (esos requieren "
+                        "decisión explícita fila por fila)."
+                        + (
+                            " Si hay huérfanos para borrar, te pide "
+                            "confirmar antes."
+                            if n_delete > 0 else ""
+                        )
                     ),
                 ):
-                    res = sync_dictados_para_ciclo(_s, ciclo_id, apply=True)
-            st.session_state[on_change_key] = True
-            st.toast(
-                f"✅ {res.n_changes} cambio(s) aplicado(s): "
-                f"{len(res.to_create)} creado(s), "
-                f"{len(res.to_delete)} borrado(s)."
-            )
-            st.rerun()
-    with _bc2:
-        st.caption(
-            "Los cambios en 'existen pero la regla dice que no' NO se "
-            "aplican masivamente — hay que decidir fila a fila."
-        )
+                    if n_delete > 0:
+                        st.session_state[_confirm_key] = True
+                        st.rerun()
+                    else:
+                        _aplicar_todo(ciclo_id, on_change_key)
+            with _bc2:
+                st.caption(
+                    "Los cambios en 'existen pero la regla dice que no' NO "
+                    "se aplican masivamente — hay que decidir fila a fila."
+                )
 
     st.divider()
 
@@ -237,7 +294,7 @@ def _render_bulk_promover(
         f"**{n} materia(s) del catálogo**. Esto **afecta todos los "
         f"ciclos futuros** — no sólo el actual. Los dictados del "
         f"ciclo actual **no se tocan** hasta que apliques manualmente "
-        f"(botón `⚡ Aplicar todo` o acciones fila por fila).",
+        f"(botón masivo de arriba o acciones fila por fila).",
     )
     _c1, _c2, _c_rest = st.columns([1.5, 1.2, 5])
     with _c1:
@@ -316,9 +373,11 @@ def _render_row_to_create(
             "⏭️ Omitir en regla",
             key=f"btn_skip_rule_{ciclo_id}_{item['materia_codigo']}",
             help=(
-                "Marcar la materia con 'no dicta recursado' para que "
-                "ciclos futuros la omitan automáticamente. NO crea el "
-                "dictado ni afecta otros ciclos existentes."
+                "Guarda 'no dicta recursado' en la MATERIA (vale para "
+                "todos los ciclos). El dictado de este ciclo no cambia. "
+                "No tiene efecto si la materia es compartida por varias "
+                "carreras ni si es anual o del mismo cuatrimestre del "
+                "ciclo."
             ),
             use_container_width=True,
         ):
@@ -336,8 +395,9 @@ def _render_row_to_create(
                     )
             st.session_state[on_change_key] = True
             st.toast(
-                f"⏭️ {item['materia_codigo']}: marcada como 'no "
-                "dicta recursado'. Aplica en ciclos futuros."
+                f"⏭️ {item['materia_codigo']}: se guardó 'no dicta "
+                "recursado' en la materia (todos los ciclos). Este ciclo "
+                "no cambia."
             )
             st.rerun()
 
@@ -416,10 +476,10 @@ def _render_row_keep_skip(
             "⬆️ Promover a regla",
             key=f"btn_promote_{ciclo_id}_{item['materia_codigo']}",
             help=(
-                "Marcar la materia con 'sí dicta recursado' para que "
-                "ciclos futuros creen automáticamente el dictado. La "
-                "regla nueva convierte esta divergencia en el "
-                "comportamiento esperado."
+                "Guarda 'sí dicta recursado' en la MATERIA (vale para "
+                "todos los ciclos): los ciclos futuros van a crear el "
+                "dictado automáticamente. El dictado de este ciclo no "
+                "cambia."
             ),
             use_container_width=True,
         ):
@@ -437,7 +497,8 @@ def _render_row_keep_skip(
                     )
             st.session_state[on_change_key] = True
             st.toast(
-                f"⬆️ {item['materia_codigo']}: marcada como 'sí "
-                "dicta recursado'. Aplica en ciclos futuros."
+                f"⬆️ {item['materia_codigo']}: se guardó 'sí dicta "
+                "recursado' en la materia (todos los ciclos). Este ciclo "
+                "no cambia."
             )
             st.rerun()
