@@ -1397,18 +1397,13 @@ def _render_tabla_editable_por_materia(
     def _get_or_create_com(session, num: int) -> ComisionDB:
         if num in com_by_num:
             return com_by_num[num]
-        # Crear comision nueva al vuelo
-        new_com = ComisionDB(
-            id=str(uuid.uuid4()),
-            materia_codigo=materia_codigo,
-            plan_cursada_id=plan_id,
-            comision_key=f"{materia_codigo}-{num:03d}",
-            nombre=f"Comision {num}",
-            numero=num,
-            cupo=default_cupo,
+        # Crear comision nueva al vuelo (deja los pesos de la materia
+        # sumando 1: H1 de la auditoría de comisiones).
+        from src.services.comision_service import agregar_comision_a_plan
+        new_com = agregar_comision_a_plan(
+            session, plan_id, materia_codigo,
+            numero=num, cupo=default_cupo, commit=False,
         )
-        session.add(new_com)
-        session.flush()
         com_by_num[num] = new_com
         com_by_id[new_com.id] = new_com
         return new_com
