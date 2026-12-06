@@ -56,6 +56,23 @@ seguí con los pasos de abajo.
    Con eso alcanza.
 
 -------------------------------------------------------------------
+  Copias de seguridad de la base (versión instalada)
+-------------------------------------------------------------------
+
+Cuando la aplicación cambia de versión, antes de actualizar la base
+de datos guarda una copia en:
+
+    %LOCALAPPDATA%\GestorAulas\data\backups
+
+Los archivos se llaman database_pre-v<versión>_<fecha>.db. Se
+guardan las últimas 3. Si el respaldo falla, la aplicación no toca
+la base.
+
+Para volver a una copia: cerrar la aplicación (la ventana de
+terminal negra), copiar la copia elegida sobre database.db (está en
+%LOCALAPPDATA%\GestorAulas\data) y abrir la aplicación de nuevo.
+
+-------------------------------------------------------------------
   Preguntas frecuentes
 -------------------------------------------------------------------
 

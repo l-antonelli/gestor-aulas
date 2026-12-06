@@ -390,3 +390,30 @@ def test_workflow_fija_la_misma_imagen_por_digest_que_el_script(build, wf):
     assert en_wf, "el workflow debe fijar la imagen por digest"
     assert en_wf.group(0) == en_script
     assert re.search(r"INNOSETUP_IMAGE:\s*" + re.escape(en_script), wf)
+
+
+# ---------------------------------------------------------------------------
+# D-036: respaldo automático previo a migrar (lo implementa el worker migraciones)
+# ---------------------------------------------------------------------------
+
+RUTA_RESPALDOS = r"%LOCALAPPDATA%\GestorAulas\data\backups"
+
+
+def _plano(texto):
+    return " ".join(texto.split())
+
+
+@pytest.mark.parametrize("doc", ["readme", "leeme"])
+def test_docs_dicen_donde_quedan_los_respaldos_previos_a_migrar(doc, request):
+    plano = _plano(request.getfixturevalue(doc))
+    assert RUTA_RESPALDOS in plano
+    assert "database_pre-v" in plano
+    assert "últimas 3" in plano
+
+
+@pytest.mark.parametrize("doc", ["readme", "leeme"])
+def test_docs_explican_como_volver_a_un_respaldo(doc, request):
+    plano = _plano(request.getfixturevalue(doc))
+    assert "cerrar la aplicación" in plano.lower()
+    assert "sobre database.db" in plano
+    assert "si el respaldo falla" in plano.lower()

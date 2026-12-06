@@ -61,6 +61,19 @@ se abre una versión nueva.
   comparten datos. Para pasar los datos de una a otra alcanza con
   copiar el archivo `database.db`.
 
+**Respaldo automático antes de migrar.** Cuando la versión de la
+aplicación cambia, antes de migrar la base se guarda una copia en
+`%LOCALAPPDATA%\GestorAulas\data\backups`, con nombre
+`database_pre-v<versión>_<fecha>.db`. Se conservan las últimas 3; las
+más viejas se borran solas. Si el respaldo falla, la aplicación no
+migra la base (queda como estaba).
+
+Para **volver a una copia**: cerrar la aplicación (la ventana negra),
+copiar el respaldo elegido sobre database.db
+(`%LOCALAPPDATA%\GestorAulas\data\database.db`) y volver a abrirla.
+Ojo: una versión nueva de la aplicación vuelve a migrar esa base al
+arrancar.
+
 ### ZIP portable (Windows y macOS)
 
 Si no se quiere instalar nada, o se usa macOS: alcanza con descomprimir
