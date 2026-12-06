@@ -69,8 +69,15 @@ guardan las últimas 3. Si el respaldo falla, la aplicación no toca
 la base.
 
 Para volver a una copia: cerrar la aplicación (la ventana de
-terminal negra), copiar la copia elegida sobre database.db (está en
-%LOCALAPPDATA%\GestorAulas\data) y abrir la aplicación de nuevo.
+terminal negra), copiar la copia elegida sobre database.db,
+renombrándola a database.db (está en %LOCALAPPDATA%\GestorAulas\data),
+y abrir la versión que corresponde: la copia pre-vX.Y.Z es la base
+tal como estaba antes de migrar a esa versión, así que se abre con
+la versión anterior.
+
+Al desinstalar, si elegís borrar la base de datos, también se borran
+los respaldos (viven en la misma carpeta). Si elegís conservarla, se
+conserva todo.
 
 -------------------------------------------------------------------
   Preguntas frecuentes

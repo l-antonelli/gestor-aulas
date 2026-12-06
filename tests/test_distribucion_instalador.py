@@ -417,3 +417,23 @@ def test_docs_explican_como_volver_a_un_respaldo(doc, request):
     assert "cerrar la aplicación" in plano.lower()
     assert "sobre database.db" in plano
     assert "si el respaldo falla" in plano.lower()
+
+
+def test_desinstalar_y_borrar_los_datos_se_lleva_tambien_los_respaldos(iss):
+    # Los respaldos viven dentro de {localappdata}\GestorAulas, la carpeta que
+    # borra el desinstalador si el usuario lo elige: los docs deben decirlo.
+    assert "DatosDir := ExpandConstant('{localappdata}\\GestorAulas')" in iss
+
+
+@pytest.mark.parametrize("doc", ["readme", "leeme"])
+def test_docs_avisan_que_borrar_la_base_al_desinstalar_borra_los_respaldos(doc, request):
+    plano = _plano(request.getfixturevalue(doc)).lower()
+    assert "al desinstalar" in plano
+    assert "también se borran los respaldos" in plano
+
+
+@pytest.mark.parametrize("doc", ["readme", "leeme"])
+def test_docs_piden_renombrar_la_copia_y_abrir_la_version_que_corresponde(doc, request):
+    plano = _plano(request.getfixturevalue(doc)).lower()
+    assert "renombrándola" in plano
+    assert "versión que corresponde" in plano

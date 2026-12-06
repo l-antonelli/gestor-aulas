@@ -55,7 +55,8 @@ se abre una versión nueva.
 - **Actualizar:** correr el instalador de la versión nueva. Reemplaza la
   aplicación y **no pisa** la base de datos.
 - **Desinstalar:** desde *Configuración → Aplicaciones*. Pregunta si
-  también se quiere borrar la base; por defecto la conserva.
+  también se quiere borrar la base (y con ella los respaldos); por
+  defecto conserva todo.
 - **Dos copias, dos bases:** la aplicación instalada y la del ZIP
   portable (que guarda la base en su propia carpeta `data/`) no
   comparten datos. Para pasar los datos de una a otra alcanza con
@@ -69,10 +70,14 @@ más viejas se borran solas. Si el respaldo falla, la aplicación no
 migra la base (queda como estaba).
 
 Para **volver a una copia**: cerrar la aplicación (la ventana negra),
-copiar el respaldo elegido sobre database.db
-(`%LOCALAPPDATA%\GestorAulas\data\database.db`) y volver a abrirla.
-Ojo: una versión nueva de la aplicación vuelve a migrar esa base al
-arrancar.
+copiar el respaldo elegido sobre database.db, renombrándola a
+`database.db` (`%LOCALAPPDATA%\GestorAulas\data\database.db`), y abrir
+la versión que corresponde: la copia `pre-vX.Y.Z` es la base tal como
+estaba antes de migrar a esa versión, así que se abre con la versión
+anterior (una versión nueva vuelve a migrarla al arrancar).
+
+Los respaldos viven junto a la base: al desinstalar, si se elige borrar
+la base, también se borran los respaldos.
 
 ### ZIP portable (Windows y macOS)
 
