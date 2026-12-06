@@ -170,3 +170,57 @@ class TestCerrarComisionDePlan:
         delete_comision(session, b.id)
         session.refresh(a)
         assert a.coef_asignacion == pytest.approx(0.9)
+
+
+# --------------------------------------------------------------------------
+# Corrección R2 de la revisión independiente (ronda 1)
+# --------------------------------------------------------------------------
+
+class TestNingunEditorArmaComisionesDePlanAMano:
+    """El diálogo "agregar clase → nueva comisión" de la grilla armaba la
+    ``ComisionDB`` a mano con peso 1.0 y seguía duplicando la demanda. Toda
+    comisión nueva de un plan pasa por ``agregar_comision_a_plan``."""
+
+    def test_la_ui_no_construye_comisiondb_directamente(self):
+        from pathlib import Path
+        raiz = Path(__file__).resolve().parent.parent
+        culpables = [
+            str(p.relative_to(raiz))
+            for p in (raiz / "src" / "ui").rglob("*.py")
+            if "ComisionDB(" in p.read_text(encoding="utf-8")
+        ]
+        assert culpables == []
+
+
+class TestCampoPesoSeSincronizaConLaBase:
+    """Tras agregar o cerrar una comisión los pesos se renormalizan en la base;
+    el campo "Peso" tiene ``key`` y el navegador conservaba el valor viejo (y lo
+    reescribía en el siguiente clic). Se asigna ``session_state`` antes de crear
+    el widget cuando el valor de la base cambió."""
+
+    def test_primera_vez_muestra_el_valor_de_la_base(self):
+        from src.ui.plan_materia_editor import _valor_sincronizado
+        st: dict = {}
+        assert _valor_sincronizado(st, "k", 0.5) == 0.5
+        assert st["k"] == 0.5
+
+    def test_si_la_base_cambia_el_campo_la_sigue(self):
+        from src.ui.plan_materia_editor import _valor_sincronizado
+        st: dict = {}
+        _valor_sincronizado(st, "k", 0.5)
+        assert _valor_sincronizado(st, "k", 1 / 3) == pytest.approx(1 / 3)
+        assert st["k"] == pytest.approx(1 / 3)
+
+    def test_si_la_base_no_cambia_se_respeta_lo_que_tipeo_el_usuario(self):
+        from src.ui.plan_materia_editor import _valor_sincronizado
+        st: dict = {}
+        _valor_sincronizado(st, "k", 0.5)
+        st["k"] = 0.8                       # el usuario escribió, todavía sin guardar
+        assert _valor_sincronizado(st, "k", 0.5) == 0.8
+
+    def test_tras_guardar_lo_tipeado_coincide_con_la_base(self):
+        from src.ui.plan_materia_editor import _valor_sincronizado
+        st: dict = {}
+        _valor_sincronizado(st, "k", 0.5)
+        st["k"] = 0.8
+        assert _valor_sincronizado(st, "k", 0.8) == 0.8

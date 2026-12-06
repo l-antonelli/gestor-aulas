@@ -1125,6 +1125,23 @@ def _render_bulk_horario_editor(
 # Header: coef + forecast
 # =============================================================================
 
+def _valor_sincronizado(state, key: str, valor_db: float) -> float:
+    """Valor que debe mostrar un campo con ``key`` cuyo dato vive en la base.
+
+    Tras agregar o cerrar una comisión los pesos se renormalizan en la base,
+    pero un campo con ``key`` conserva en el navegador el valor viejo (y lo
+    reescribe en el siguiente clic: desfase de D-032). Se asigna
+    ``state[key]`` **antes** de crear el widget cuando el valor de la base
+    cambió desde el último render; si no cambió, se respeta lo que el usuario
+    tipeó y todavía no guardó.
+    """
+    marca = f"{key}__db"
+    if state.get(marca) != valor_db or key not in state:
+        state[marca] = valor_db
+        state[key] = valor_db
+    return state[key]
+
+
 def _render_coef_y_forecast_header(
     plan: PlanificacionCursadaDB,
     ciclo: CicloDB | None,
@@ -1332,12 +1349,15 @@ def _render_comision_row(
                 key=f"{key_ns}_com_name_{com.id}",
             )
         with col_peso:
+            _peso_key = f"{key_ns}_com_coef_{com.id}"
             new_peso = st.number_input(
                 "Peso",
-                value=float(com.coef_asignacion),
+                value=_valor_sincronizado(
+                    st.session_state, _peso_key, float(com.coef_asignacion),
+                ),
                 min_value=0.0, max_value=1.0,
                 step=0.05, format="%.2f",
-                key=f"{key_ns}_com_coef_{com.id}",
+                key=_peso_key,
                 help=(
                     "Fracción del total esperado de la materia que se "
                     "asigna a esta comisión. La suma de pesos por "
