@@ -45,7 +45,7 @@ Name: "desktopicon"; Description: "Crear un acceso directo en el &Escritorio"; G
 ; Mismo contenido que el ZIP, sin lo que no sirve en Windows ni lo que
 ; reemplaza el lanzador de este instalador. `.git` es un archivo (no un
 ; directorio) si el staging se armó desde un worktree.
-Source: "{#StageDir}\*"; DestDir: "{app}"; Excludes: "\bin\uv-macos-*,\start.command,\start.bat,\LEEME.txt,\installer\*,\.git"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#StageDir}\*"; DestDir: "{app}"; Excludes: "\bin\uv-macos-*,\start.command,\start.bat,\LEEME.txt,\installer,\.git"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; El lanzador usa %~dp0 como raíz de la app: tiene que quedar en {app}.
 Source: "..\installer\lanzador.bat"; DestDir: "{app}"; Flags: ignoreversion
 
@@ -79,6 +79,7 @@ Type: filesandordirs; Name: "{app}"
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   DatosDir: String;
+  CodigoSalida: Integer;
 begin
   if CurUninstallStep = usPostUninstall then
   begin
@@ -91,5 +92,13 @@ begin
                 mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
         DelTree(DatosDir, True, True, True);
     end;
+
+    // Mientras corre el desinstalador, unins000.exe sigue en uso y {app} no se
+    // puede borrar (error 32): queda una carpeta vacía. Se pide el borrado a un
+    // proceso aparte que espera a que el desinstalador termine. `rmdir` sin /s:
+    // sólo borra la carpeta si está vacía, nunca su contenido.
+    Exec(ExpandConstant('{cmd}'),
+         '/c ping -n 6 127.0.0.1 >nul & rmdir "' + ExpandConstant('{app}') + '"',
+         ExpandConstant('{sys}'), SW_HIDE, ewNoWait, CodigoSalida);
   end;
 end;

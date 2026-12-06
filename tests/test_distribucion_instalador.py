@@ -153,7 +153,7 @@ def test_iss_no_lleva_binarios_de_macos_ni_los_lanzadores_del_zip(iss):
         r"\bin\uv-macos-*",
         r"\start.command",
         r"\start.bat",
-        r"\installer\*",
+        r"\installer",  # la carpeta entera: con `\installer\*` quedaba vacía en {app}
         r"\.git",
     ):
         assert patron in excluidos, patron
@@ -450,3 +450,54 @@ def test_cartel_del_desinstalador_avisa_que_se_borran_tambien_las_copias_de_segu
     cartel = m.group(1)
     assert "la base de datos y sus copias de seguridad" in cartel
     assert "Querés borrar" in cartel
+
+
+# ---------------------------------------------------------------------------
+# D-048: Python propio de uv, sin carpeta `installer\` y sin carpeta de la app vacía
+# ---------------------------------------------------------------------------
+
+
+def test_iss_no_deja_la_carpeta_installer_vacia_dentro_de_la_app(iss):
+    m = re.search(r'Source:\s*"\{#StageDir\}\\\*";.*?Excludes:\s*"([^"]+)"', iss)
+    assert m, "falta el [Files] del staging"
+    excluidos = m.group(1).split(",")
+    assert r"\installer" in excluidos
+    assert r"\installer\*" not in excluidos, "deja la carpeta vacía (createallsubdirs)"
+
+
+def test_lanzador_usa_siempre_un_python_gestionado_por_uv(lanzador):
+    # La app no depende del Python que el usuario tenga instalado: si lo
+    # desinstala, la app sigue andando.
+    lineas = [l.strip().lower() for l in lanzador.splitlines()]
+    pref = 'set "uv_python_preference=only-managed"'
+    assert pref in lineas
+    assert lineas.index(pref) < next(i for i, l in enumerate(lineas) if l.startswith('"%uv_bin%" sync'))
+
+
+def test_lanzador_no_pisa_la_preferencia_con_el_python_del_sistema(lanzador):
+    assert "only-system" not in lanzador.lower()
+    assert "--no-managed-python" not in lanzador
+
+
+def test_iss_limpia_la_carpeta_de_la_app_al_terminar_de_desinstalar(iss):
+    # unins000.exe sigue en uso mientras corre el desinstalador (error 32), así
+    # que la carpeta {app} se borra desde un proceso aparte, ya sin el uninstaller.
+    m = re.search(r"CurUninstallStepChanged.*?\nend;", iss, re.S)
+    assert m, "falta CurUninstallStepChanged"
+    codigo = m.group(0)
+    assert "usPostUninstall" in codigo
+    assert "ewNoWait" in codigo, "la limpieza tiene que correr después de que termine el desinstalador"
+    assert re.search(r"rmdir\s+\"", codigo, re.I)
+    assert not re.search(r"rmdir\s+/s", codigo, re.I), "sólo una carpeta vacía: nunca recursivo"
+    assert "{app}" in codigo
+
+
+def test_la_limpieza_de_la_app_corre_tambien_en_la_desinstalacion_silenciosa(iss):
+    codigo = re.search(r"CurUninstallStepChanged.*?\nend;", iss, re.S).group(0)
+    desde = codigo.index("not UninstallSilent")
+    limpieza = codigo.index("ewNoWait")
+    assert limpieza > desde
+    profundidad = 0
+    for palabra in re.findall(r"\b(begin|end)\b", codigo[desde:limpieza], re.I):
+        profundidad += 1 if palabra.lower() == "begin" else -1
+    assert profundidad == 0, "la limpieza no puede quedar dentro del bloque de la pregunta"
