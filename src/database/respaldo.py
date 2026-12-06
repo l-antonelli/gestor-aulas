@@ -46,6 +46,22 @@ class RespaldoError(RuntimeError):
     """No se pudo hacer la copia de seguridad previa a la migración."""
 
 
+def mostrar_en_streamlit_y_cortar(error: RespaldoError) -> None:
+    """Si se está corriendo una página de Streamlit, muestra el aviso como un
+    error común y corta la página (``st.stop``). Fuera de Streamlit (scripts,
+    tests) no hace nada y quien llama deja subir la excepción."""
+    try:
+        import streamlit as st
+        from streamlit.runtime.scriptrunner import get_script_run_ctx
+
+        if get_script_run_ctx(suppress_warning=True) is None:
+            return
+    except Exception:  # noqa: BLE001 - sin Streamlit no hay nada que mostrar
+        return
+    st.error(f"⚠️ {error}")
+    st.stop()
+
+
 def version_de_la_app() -> str | None:
     """Versión de ``pyproject.toml`` (que viaja con la app, instalada o
     portable). ``None`` si no se puede leer."""

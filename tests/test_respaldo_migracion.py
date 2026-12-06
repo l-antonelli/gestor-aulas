@@ -325,3 +325,64 @@ class TestLaRotacionNoBorraLaUltimaCopiaDeUnaVersionAnterior:
         assert sorted(p.name.split("_")[1] for p in carpeta.iterdir()) == [
             "pre-v0.12.1", "pre-v0.13.0", "pre-v0.13.1"
         ]
+
+
+class TestElAvisoDeUnRespaldoFallido:
+    """Streamlit reejecuta la página (y `init_db()`) en cada interacción: si el
+    respaldo falla no se puede volver a copiar 65 MB en cada rerun ni mostrar
+    un traceback."""
+
+    @staticmethod
+    def _copia_que_falla(monkeypatch):
+        llamadas: list[int] = []
+
+        def falla(*a, **k):
+            llamadas.append(1)
+            raise OSError("disco lleno")
+
+        monkeypatch.setattr(respaldo, "_copiar_con_api_de_sqlite", falla)
+        return llamadas
+
+    def test_los_reruns_no_vuelven_a_copiar(self, app, monkeypatch):
+        _crear_base_del_usuario(app.db)
+        intentos = self._copia_que_falla(monkeypatch)
+
+        for _ in range(5):  # cinco reruns, sin reiniciar la app
+            with pytest.raises(respaldo.RespaldoError, match="disco lleno"):
+                conexion.init_db()
+
+        assert intentos == [1]
+        assert app.corridas_de_migraciones == []
+
+    def test_al_reiniciar_la_app_vuelve_a_intentar(self, app, monkeypatch):
+        _crear_base_del_usuario(app.db)
+        intentos = self._copia_que_falla(monkeypatch)
+        with pytest.raises(respaldo.RespaldoError):
+            conexion.init_db()
+
+        with pytest.raises(respaldo.RespaldoError):
+            app.abrir()  # reinicia el estado: es un arranque nuevo
+
+        assert intentos == [1, 1]
+
+    def test_en_streamlit_muestra_el_mensaje_y_corta_la_página_sin_traceback(self, app, monkeypatch):
+        from streamlit.testing.v1 import AppTest
+
+        _crear_base_del_usuario(app.db)
+        self._copia_que_falla(monkeypatch)
+
+        def pagina():
+            import streamlit as st
+
+            from src.database.connection import init_db
+
+            init_db()
+            st.write("CONTENIDO DE LA PÁGINA")
+
+        for _ in range(2):  # y en el segundo rerun, lo mismo
+            at = AppTest.from_function(pagina).run()
+            assert not at.exception
+            assert len(at.error) == 1
+            assert "No pude hacer la copia de seguridad" in at.error[0].value
+            assert "disco lleno" in at.error[0].value
+            assert not at.markdown  # la página se cortó antes del contenido
