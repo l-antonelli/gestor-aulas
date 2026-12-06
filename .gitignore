@@ -223,3 +223,6 @@ CLAUDE.md
 # Material del informe y diagramas: sólo locales (el informe vive en Google Drive)
 project/Informe/
 project/diagrams/
+
+# Copias de seguridad automáticas que hace init_db antes de migrar (datos del usuario)
+data/backups/

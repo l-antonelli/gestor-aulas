@@ -4,6 +4,7 @@ import json
 import os
 import logging
 import re
+import threading
 import uuid as uuid_mod
 from typing import Generator
 
@@ -1619,22 +1620,51 @@ def _seed_default_sede_if_empty(conn):
     if n > 0:
         return
     conn.exec_driver_sql(
-        "INSERT INTO sedes (id, nombre) VALUES (?, ?)",
+        # `es_default_comunes` va explícito: cuando la tabla la crea
+        # `create_all` (base nueva) la columna es NOT NULL sin default; el
+        # `DEFAULT 0` sólo lo tienen las bases migradas con ALTER TABLE.
+        "INSERT INTO sedes (id, nombre, es_default_comunes) VALUES (?, ?, 0)",
         (str(uuid_mod.uuid4()), "Pellegrini"),
     )
     conn.commit()
 
 
-def init_db():
-    """Initialize database tables. Call once at app startup."""
+# Bases ya migradas en este proceso (clave: URL del motor). Streamlit
+# re-ejecuta cada página en cada interacción y cada página llama
+# `init_db()`; el módulo se importa una sola vez por proceso, así que esta
+# marca persiste entre reruns y sesiones. Es por URL (no un booleano) para
+# que cambiar de base —tests, scripts— vuelva a migrar.
+_bases_migradas: set[str] = set()
+_init_lock = threading.Lock()
+
+
+def reset_init_state() -> None:
+    """Olvida qué bases se migraron: el próximo `init_db()` migra de nuevo
+    (equivale a un arranque nuevo de la app). Para tests."""
+    with _init_lock:
+        _bases_migradas.clear()
+
+
+def init_db(force: bool = False):
+    """Crea las tablas y migra la base, **una sola vez por proceso**.
+
+    Las páginas lo llaman en cada rerun; sólo la primera llamada sobre una
+    base hace trabajo. Si la migración falla la base no queda marcada y la
+    próxima llamada reintenta. ``force=True`` migra aunque ya se haya hecho.
+    """
     # Importar change_log_service registra los hooks SQLAlchemy sobre
     # las entidades trackeadas ANTES de crear las tablas (para que
     # `ChangeLogDB.__table__` este en el metadata al momento de
     # `create_all`). Idempotente: los hooks se registran una sola vez
     # aunque init_db se llame multiples veces.
     from src.services import change_log_service  # noqa: F401
-    SQLModel.metadata.create_all(engine)
-    _run_migrations(engine)
+    clave = str(engine.url)
+    with _init_lock:
+        if not force and clave in _bases_migradas:
+            return
+        SQLModel.metadata.create_all(engine)
+        _run_migrations(engine)
+        _bases_migradas.add(clave)
 
 
 def get_session() -> Generator[Session, None, None]:
