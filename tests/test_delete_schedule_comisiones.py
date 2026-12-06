@@ -15,8 +15,9 @@ from src.database.models import (
     CicloDB, ComisionDB, MateriaDB, PlanificacionCursadaDB, ScheduleDB,
     ScheduleEntryDB, ScheduleValidationDB,
 )
+from tests.helpers_comision_plan import crear_comision_de_plan
 from src.services.comision_service import (
-    create_comision_for_plan, create_comision_for_schedule,
+    create_comision_for_schedule,
 )
 from src.services.schedule_service import (
     contar_planes_de_cronograma,
@@ -87,7 +88,7 @@ def test_no_toca_las_comisiones_de_un_plan_generado_desde_ese_cronograma(session
         id="p1", nombre="Plan", ciclo_id="2026-1C", schedule_id="s1",
     ))
     session.commit()
-    create_comision_for_plan(session, "p1", MAT, numero=1)
+    crear_comision_de_plan(session, "p1", MAT, numero=1)
     delete_schedule(session, "s1")
     quedan = session.exec(
         select(ComisionDB).where(ComisionDB.plan_cursada_id == "p1")

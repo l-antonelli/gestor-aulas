@@ -568,17 +568,18 @@ def render_schedule_materia_detail(
         entries, schedule_id=schedule_id, materia_codigo=materia_codigo,
     )
     ncom_key = f"{_kp}_ncom"
+    minimo_ncom = _minimo_comisiones(schedule_id, materia_codigo)
     ic3.markdown("**Comisiones:**")
+    # Sin ``value=``: el valor sale de ``session_state`` (lo fija
+    # ``_ncom_a_mostrar`` antes de crear el campo); pasar los dos hace que
+    # Streamlit avise "default value but also set via the Session State API".
+    _ncom_a_mostrar(st.session_state, ncom_key, derived_ncom, minimo_ncom)
     n_com = ic4.number_input(
-        "n_com", value=_ncom_a_mostrar(st.session_state, ncom_key, derived_ncom),
-        min_value=1,
+        "n_com",
+        min_value=minimo_ncom,
         key=ncom_key,
         label_visibility="collapsed",
-        help=(
-            "Cantidad de comisiones. Cambiar este valor actualiza las "
-            "opciones de la columna Comision en la tabla. Usá "
-            "'Reasignar comisiones' para redistribuir las clases."
-        ),
+        help=AYUDA_CANTIDAD_COMISIONES,
     )
 
     # Números de comisión: los que existen (la cátedra puede haber usado 101
@@ -953,7 +954,29 @@ def render_schedule_materia_detail(
 # Helpers
 # =============================================================================
 
-def _ncom_a_mostrar(state, ncom_key: str, derivado: int) -> int:
+AYUDA_CANTIDAD_COMISIONES = (
+    "Cantidad de comisiones. No puede ser menor que las que ya existen: "
+    "para cerrar una comisión usá 'Eliminar comisión' en el editor del plan "
+    "(Cursada), que además reparte de nuevo los pesos. Subir el valor "
+    "agrega opciones a la columna Comisión de la tabla; 'Reasignar "
+    "comisiones' redistribuye las clases entre todas las existentes."
+)
+
+
+def _minimo_comisiones(schedule_id: str, materia_codigo: str) -> int:
+    """Cantidad de comisiones que existen para la materia en el cronograma
+    (al menos 1): el campo "Comisiones" no baja de ahí, porque el reparto
+    nunca oculta una comisión que existe."""
+    with next(get_session()) as _s:
+        n = len(list_comisiones_for_schedule_materia(
+            _s, schedule_id, materia_codigo,
+        ))
+    return max(n, 1)
+
+
+def _ncom_a_mostrar(
+    state, ncom_key: str, derivado: int, minimo: int = 1,
+) -> int:
     """Valor que debe mostrar el campo "Comisiones" (H3 de la auditoría).
 
     El campo tiene ``key``: tras la primera vez Streamlit ignora ``value=`` y
@@ -961,12 +984,15 @@ def _ncom_a_mostrar(state, ncom_key: str, derivado: int) -> int:
     camino (importar, otra pantalla). Se reinicia a lo derivado sólo cuando lo
     derivado cambió desde la última vez; si no cambió, se respeta lo que el
     usuario puso. Asignar ``state[ncom_key]`` **antes** de crear el widget es
-    lo que le avisa al navegador del valor nuevo.
+    lo que le avisa al navegador del valor nuevo. Nunca queda por debajo de
+    ``minimo`` (las comisiones que existen; C5).
     """
     marca = f"{ncom_key}__derivado"
     if state.get(marca) != derivado or ncom_key not in state:
         state[marca] = derivado
         state[ncom_key] = derivado
+    if state[ncom_key] < minimo:
+        state[ncom_key] = minimo
     return state[ncom_key]
 
 

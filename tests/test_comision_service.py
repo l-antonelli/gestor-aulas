@@ -18,9 +18,9 @@ from src.database.models import (
     ScheduleDB,
     ScheduleEntryDB,
 )
+from tests.helpers_comision_plan import crear_comision_de_plan
 from src.services.comision_service import (
     clone_comisiones_for_plan,
-    create_comision_for_plan,
     create_comision_for_schedule,
     delete_comision,
     get_or_create_comision_by_numero,
@@ -85,11 +85,11 @@ class TestCreacion:
 
     def test_create_for_plan_autoderiva_numero(self, session):
         _seed(session)
-        c1 = create_comision_for_plan(
+        c1 = crear_comision_de_plan(
             session, plan_cursada_id="p1", materia_codigo="M1",
         )
         assert c1.numero == 1
-        c2 = create_comision_for_plan(
+        c2 = crear_comision_de_plan(
             session, plan_cursada_id="p1", materia_codigo="M1",
         )
         assert c2.numero == 2
@@ -157,7 +157,7 @@ class TestDeleteConGuarda:
 
     def test_delete_bloqueado_si_hay_horarios(self, session):
         _seed(session)
-        c = create_comision_for_plan(
+        c = crear_comision_de_plan(
             session, plan_cursada_id="p1", materia_codigo="M1",
         )
         session.add(HorarioDB(
@@ -200,7 +200,7 @@ class TestListing:
         create_comision_for_schedule(
             session, schedule_id="s1", materia_codigo="M1",
         )
-        c_plan = create_comision_for_plan(
+        c_plan = crear_comision_de_plan(
             session, plan_cursada_id="p1", materia_codigo="M1",
         )
         result = list_comisiones_for_plan_materia(session, "p1", "M1")

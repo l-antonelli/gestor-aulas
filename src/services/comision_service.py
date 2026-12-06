@@ -140,49 +140,6 @@ def create_comision_for_schedule(
     return com
 
 
-def create_comision_for_plan(
-    session: Session,
-    plan_cursada_id: str,
-    materia_codigo: str,
-    *,
-    nombre: str = "",
-    numero: Optional[int] = None,
-    cupo: Optional[int] = None,
-    descripcion: str = "",
-    carrera_asignada: Optional[str] = None,
-    dictado_id: Optional[str] = None,
-    coef_asignacion: float = 1.0,
-) -> ComisionDB:
-    """Crea una ``ComisionDB`` asociada a un plan de cursada."""
-    if numero is None:
-        numero = _next_numero_libre(
-            session, materia_codigo, plan_cursada_id=plan_cursada_id,
-        )
-    if cupo is None:
-        cupo = _resolve_default_cupo(session, materia_codigo)
-    if not nombre:
-        nombre = f"Comisión {numero}"
-
-    com = ComisionDB(
-        id=str(uuid.uuid4()),
-        materia_codigo=materia_codigo,
-        schedule_id=None,
-        plan_cursada_id=plan_cursada_id,
-        dictado_id=dictado_id,
-        comision_key=f"{materia_codigo}-{numero:03d}",
-        nombre=nombre,
-        numero=numero,
-        cupo=cupo,
-        descripcion=descripcion,
-        coef_asignacion=coef_asignacion,
-        carrera_asignada=carrera_asignada,
-    )
-    session.add(com)
-    session.commit()
-    session.refresh(com)
-    return com
-
-
 def numeros_para_n_comisiones(existentes, n: int) -> list[int]:
     """Números de comisión que se ofrecen para una materia con ``n``
     comisiones: los que ya existen (la cátedra puede haber numerado 101 y
@@ -474,32 +431,22 @@ def get_or_create_comision_by_numero(
     materia_codigo: str,
     numero: int,
     *,
-    schedule_id: Optional[str] = None,
-    plan_cursada_id: Optional[str] = None,
+    schedule_id: str,
 ) -> ComisionDB:
-    """Busca una comisión con ese ``numero`` en el scope
-    (cronograma o plan) y la crea con defaults si no existe.
+    """Busca la comisión de un cronograma con ese ``numero`` y la crea con
+    defaults si no existe.
 
-    Sirve para flujos legacy y para autoderivación en preview.
+    Sirve para flujos legacy y para autoderivación en preview. Las comisiones
+    de un plan se crean con ``agregar_comision_a_plan`` (renormaliza pesos).
     """
-    query = select(ComisionDB).where(
-        ComisionDB.materia_codigo == materia_codigo,
-    ).where(ComisionDB.numero == numero)
-    if schedule_id is not None:
-        query = query.where(ComisionDB.schedule_id == schedule_id)
-    elif plan_cursada_id is not None:
-        query = query.where(ComisionDB.plan_cursada_id == plan_cursada_id)
-    else:
-        raise ValueError("Debe especificar schedule_id o plan_cursada_id.")
-    existente = session.exec(query).first()
+    existente = session.exec(
+        select(ComisionDB)
+        .where(ComisionDB.materia_codigo == materia_codigo)
+        .where(ComisionDB.numero == numero)
+        .where(ComisionDB.schedule_id == schedule_id)
+    ).first()
     if existente is not None:
         return existente
-
-    if schedule_id is not None:
-        return create_comision_for_schedule(
-            session, schedule_id, materia_codigo, numero=numero,
-        )
-    assert plan_cursada_id is not None
-    return create_comision_for_plan(
-        session, plan_cursada_id, materia_codigo, numero=numero,
+    return create_comision_for_schedule(
+        session, schedule_id, materia_codigo, numero=numero,
     )
