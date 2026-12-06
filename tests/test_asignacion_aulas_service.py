@@ -1023,74 +1023,61 @@ def _seed_dos_comisiones_desbalanceadas(session: Session) -> dict:
     return {"com1_id": com1_id, "com2_id": com2_id}
 
 
-class TestToggleAlpha:
+class TestPesosFijos:
+    """Los pesos de las comisiones (``coef_asignacion``) son los de la base:
+    por defecto reparto uniforme, o los que puso el usuario. El asignador no
+    los redistribuye ni los modifica (tanda 5, D-039/D-040)."""
 
-    def test_alpha_off_no_redistribuye_y_genera_desajuste(self, session):
-        """Sin α activo, los pesos [1.0, 0.0] obligan a sobrecargar el
-        aula de la comisión 1 (esperados 120, cap 60) y vaciar la otra
+    def test_pesos_fijos_generan_desajuste_sin_redistribuir(self, session):
+        """Con pesos [1.0, 0.0] el LP no los corrige: sobrecarga el aula de
+        la comisión 1 (esperados 120, cap 60) y deja vacía la otra
         (esperados 0, cap 60).
         """
-        ctx = _seed_dos_comisiones_desbalanceadas(session)
-        cfg = LPConfig(activar_alpha=False, lambda_over=10, lambda_under=1)
+        _seed_dos_comisiones_desbalanceadas(session)
+        cfg = LPConfig(lambda_over=10, lambda_under=1)
         _, sol = run_lp_dry(session, "plan-1", cfg)
         assert sol.status == "optimal"
-        total_over = sum(sol.over.values())
-        total_under = sum(sol.under.values())
         # over >= 120 - 60*1 = 60 (sobre-ocupación por comisión 1).
-        # under >= 60*0.8 - 0 = 48 (sub-utilización tolerada).
-        assert total_over == pytest.approx(60.0, abs=1e-3)
-        # alpha_resuelto vacío cuando toggle OFF.
-        assert sol.alpha_resuelto == {}
+        assert sum(sol.over.values()) == pytest.approx(60.0, abs=1e-3)
 
-    def test_alpha_on_redistribuye_a_50_50(self, session):
-        """Con α activo, el LP encuentra α=[0.5, 0.5] y elimina
-        over+under (las dos aulas de cap=60 calzan exacto con 60
-        esperados c/u)."""
+    def test_correr_el_asignador_no_modifica_los_pesos(self, session):
         ctx = _seed_dos_comisiones_desbalanceadas(session)
-        cfg = LPConfig(activar_alpha=True, lambda_over=10, lambda_under=1)
-        _, sol = run_lp_dry(session, "plan-1", cfg)
-        assert sol.status == "optimal"
-        # α propuesto ~ 0.5 / 0.5
-        a1 = sol.alpha_resuelto[ctx["com1_id"]]
-        a2 = sol.alpha_resuelto[ctx["com2_id"]]
-        assert a1 == pytest.approx(0.5, abs=0.05)
-        assert a2 == pytest.approx(0.5, abs=0.05)
-        assert a1 + a2 == pytest.approx(1.0, abs=1e-6)
-        # over y under cero (con tol_under=0.20 default, 60·0.8=48; 60-48=12
-        # de under residual aceptable). El total importa: bajó muchísimo
-        # respecto al caso OFF.
-        total_over = sum(sol.over.values())
-        assert total_over == pytest.approx(0.0, abs=1e-3)
-
-    def test_aplicar_alpha_no_persiste_automaticamente(self, session):
-        """run_lp con α activo NO debe modificar coef_asignacion en la DB.
-        Ese cambio requiere confirmación explícita vía
-        aplicar_alpha_propuesto."""
-        ctx = _seed_dos_comisiones_desbalanceadas(session)
-        cfg = LPConfig(activar_alpha=True)
-        run_lp(session, "plan-1", config=cfg)
+        run_lp(session, "plan-1", config=LPConfig())
+        session.expire_all()
         com1 = session.get(ComisionDB, ctx["com1_id"])
         com2 = session.get(ComisionDB, ctx["com2_id"])
         assert com1 is not None and com2 is not None
-        # Los pesos siguen siendo los originales.
         assert com1.coef_asignacion == pytest.approx(1.0)
         assert com2.coef_asignacion == pytest.approx(0.0)
 
-    def test_aplicar_alpha_propuesto_persiste(self, session):
-        from src.services.asignacion_aulas_service import (
-            aplicar_alpha_propuesto,
-        )
-        ctx = _seed_dos_comisiones_desbalanceadas(session)
-        n = aplicar_alpha_propuesto(
-            session, "plan-1",
-            {ctx["com1_id"]: 0.5, ctx["com2_id"]: 0.5},
-        )
-        assert n == 2
-        com1 = session.get(ComisionDB, ctx["com1_id"])
-        com2 = session.get(ComisionDB, ctx["com2_id"])
-        assert com1 is not None and com2 is not None
-        assert com1.coef_asignacion == pytest.approx(0.5)
-        assert com2.coef_asignacion == pytest.approx(0.5)
+    def test_la_corrida_guardada_no_trae_propuesta_de_pesos(self, session):
+        import json
+
+        _seed_dos_comisiones_desbalanceadas(session)
+        run = run_lp(session, "plan-1", config=LPConfig())
+        detalle = json.loads(run.details_json or "{}")
+        assert "alpha_propuestos" not in detalle
+        assert "activar_alpha" not in json.dumps(detalle)
+
+    def test_una_corrida_vieja_con_alfa_en_el_json_se_sigue_leyendo(self, session):
+        """Corridas guardadas antes de quitar la opción: el detalle puede
+        traer ``alpha_propuestos`` y la config ``activar_alpha``; se ignoran."""
+        import json
+
+        _seed_dos_comisiones_desbalanceadas(session)
+        run = run_lp(session, "plan-1", config=LPConfig())
+        detalle = json.loads(run.details_json or "{}")
+        detalle["alpha_propuestos"] = [{
+            "comision_id": "x", "alpha_actual": 1.0,
+            "alpha_propuesto": 0.5, "delta": -0.5,
+        }]
+        run.details_json = json.dumps(detalle)
+        session.add(run)
+        session.commit()
+        session.refresh(run)
+        leido = json.loads(run.details_json)
+        assert leido["horarios"] is not None          # lo demás sigue ahí
+        assert run.status == "optimal"
 
 
 # =============================================================================

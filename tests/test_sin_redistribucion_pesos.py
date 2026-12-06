@@ -29,6 +29,9 @@ ARCHIVOS_5A = (
     "src/ui/asignacion_panel.py",
     "src/ui/asignacion_resultado_ui.py",
 )
+ARCHIVOS_5B = (
+    "src/services/asignacion_aulas_service.py",
+)
 
 
 @pytest.mark.parametrize("ruta", ARCHIVOS_5A)
@@ -42,3 +45,30 @@ def test_el_panel_ya_no_ofrece_el_interruptor():
     from src.ui import asignacion_resultado_ui as ui
 
     assert not hasattr(ui, "_render_alpha_propuesto")
+
+
+# --------------------------------------------------------------------------
+# 5b: el servicio
+# --------------------------------------------------------------------------
+
+@pytest.mark.parametrize("ruta", ARCHIVOS_5B)
+def test_el_servicio_no_menciona_la_redistribucion_de_pesos(ruta):
+    texto = (RAIZ / ruta).read_text(encoding="utf-8")
+    encontradas = [p for p in PROHIBIDAS if p in texto]
+    assert encontradas == [], f"{ruta} todavía menciona {encontradas}"
+
+
+def test_lpconfig_ya_no_acepta_activar_alpha():
+    from src.services.asignacion_aulas_service import LPConfig
+
+    with pytest.raises(TypeError):
+        LPConfig(activar_alpha=True)  # type: ignore[call-arg]
+
+
+def test_la_solucion_y_las_entradas_ya_no_traen_campos_de_alfa():
+    from src.services import asignacion_aulas_service as svc
+
+    assert "alpha_resuelto" not in svc.LPSolution.__dataclass_fields__
+    for campo in ("total_esp", "dictado_de_comision", "coef_actual"):
+        assert campo not in svc.LPInputs.__dataclass_fields__
+    assert not hasattr(svc, "aplicar_alpha_propuesto")
