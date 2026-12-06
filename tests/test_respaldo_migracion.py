@@ -219,3 +219,109 @@ class TestCasosBorde:
         app.abrir()
         assert app.archivos() == []
         assert app.corridas_de_migraciones == [1]
+
+
+@pytest.fixture(name="app_real")
+def app_real_fixture(tmp_path, monkeypatch):
+    """Como `app` pero SIN neutralizar `_run_migrations`: la base se crea con
+    `init_db` real en una versión vieja y se le carga un dato del usuario."""
+    ruta = tmp_path / "datos" / "database.db"
+    ruta.parent.mkdir()
+    monkeypatch.setattr(conexion, "engine", _motor(ruta))
+    version = {"actual": "0.12.0"}
+    monkeypatch.setattr(respaldo, "version_de_la_app", lambda: version["actual"])
+    conexion.reset_init_state()
+    conexion.init_db()
+    with conexion.engine.connect() as conn:
+        conn.exec_driver_sql(
+            "INSERT INTO sedes (id, nombre, es_default_comunes) VALUES (99, 'Sede del usuario', 0)"
+        )
+        conn.commit()
+    version["actual"] = "0.13.1"
+    conexion.reset_init_state()  # el usuario abre la app ya actualizada
+
+    class App:
+        db = ruta
+        backups = ruta.parent / "backups"
+
+        @staticmethod
+        def archivos():
+            return sorted(p.name for p in App.backups.glob("*")) if App.backups.exists() else []
+
+    yield App
+    conexion.reset_init_state()
+
+
+class TestSiLaMigracionFallaACadaRerun:
+    """Una migración que falla a mitad deja la base medio migrada; Streamlit
+    reintenta `init_db()` en cada rerun. La copia buena (la previa al primer
+    intento) no se puede perder ni reemplazar por la base a medio migrar."""
+
+    @staticmethod
+    def _migracion_que_falla_a_medias(monkeypatch):
+        def a_medias(eng):
+            with eng.connect() as conn:
+                conn.exec_driver_sql("UPDATE sedes SET nombre = 'A MEDIO MIGRAR' WHERE id = 99")
+                conn.commit()
+            raise RuntimeError("falla simulada a mitad de la migración")
+
+        monkeypatch.setattr(conexion, "_migrate_horas_teoria_desde_semanales", a_medias)
+
+    def test_los_reruns_no_vuelven_a_copiar_la_base_medio_migrada(self, app_real, monkeypatch):
+        original = _contenido(app_real.db)
+        self._migracion_que_falla_a_medias(monkeypatch)
+
+        for _ in range(6):  # seis reruns de Streamlit
+            with pytest.raises(RuntimeError, match="falla simulada"):
+                conexion.init_db()
+
+        copias = [a for a in app_real.archivos() if a.startswith("database_pre-v0.13.1_")]
+        assert len(copias) == 1
+        assert _contenido(app_real.backups / copias[0]) == original  # la ORIGINAL
+        assert _version_de_usuario(app_real.db) == 1200  # no quedó marcada como migrada
+
+    def test_cuando_se_arregla_la_falla_migra_y_marca_sin_copiar_otra_vez(self, app_real, monkeypatch):
+        real = conexion._migrate_horas_teoria_desde_semanales
+        self._migracion_que_falla_a_medias(monkeypatch)
+        with pytest.raises(RuntimeError):
+            conexion.init_db()
+        monkeypatch.setattr(conexion, "_migrate_horas_teoria_desde_semanales", real)
+
+        conexion.init_db()
+
+        assert _version_de_usuario(app_real.db) == 1301
+        assert len([a for a in app_real.archivos() if a.startswith("database_pre-v")]) == 1
+
+
+class TestLaRotacionNoBorraLaUltimaCopiaDeUnaVersionAnterior:
+    @staticmethod
+    def _copia(carpeta, version, dia, segundos):
+        import os
+
+        ruta = carpeta / f"database_pre-v{version}_2026-12-{dia:02d}_000000.db"
+        ruta.write_bytes(b"x")
+        os.utime(ruta, (segundos, segundos))
+        return ruta.name
+
+    def test_conserva_la_ultima_de_la_version_anterior_aunque_sobren_de_la_actual(self, tmp_path):
+        carpeta = tmp_path / "backups"
+        carpeta.mkdir()
+        vieja = self._copia(carpeta, "0.12.0", 1, 1_000)
+        for i in range(2, 6):  # cuatro de la versión actual, más nuevas
+            self._copia(carpeta, "0.13.1", i, 1_000 + i)
+
+        respaldo._rotar(carpeta, "0.13.1")
+
+        assert vieja in [p.name for p in carpeta.iterdir()]
+
+    def test_sigue_dejando_sólo_3_cuando_son_de_versiones_distintas(self, tmp_path):
+        carpeta = tmp_path / "backups"
+        carpeta.mkdir()
+        for i, v in enumerate(["0.11.0", "0.12.0", "0.12.1", "0.13.0", "0.13.1"], start=1):
+            self._copia(carpeta, v, i, 1_000 + i)
+
+        respaldo._rotar(carpeta, "0.13.1")
+
+        assert sorted(p.name.split("_")[1] for p in carpeta.iterdir()) == [
+            "pre-v0.12.1", "pre-v0.13.0", "pre-v0.13.1"
+        ]

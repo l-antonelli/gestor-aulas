@@ -12,8 +12,10 @@ migrar:
 - Si la versión actual es distinta (incluye una base que nunca la tuvo: la
   primera apertura con una versión que trae esta función), se copia la base
   a ``<carpeta de la base>/backups/database_pre-v<versión>_<fecha>.db``.
-- Se conservan las últimas ``COPIAS_A_CONSERVAR``; sólo se borran archivos
-  con ese nombre, nunca otros que haya en la carpeta.
+- Si ya hay una copia de esa versión y la base sigue sin marcar (la
+  migración falló), no se vuelve a copiar: la base puede estar a medio migrar.
+- Se conservan las últimas ``COPIAS_A_CONSERVAR`` más la última de una versión
+  anterior; sólo se borran archivos con ese nombre, nunca otros.
 - Si la copia falla se levanta ``RespaldoError`` y NO se migra.
 - Si la base es de una versión más nueva que la app (se reinstaló una
   versión vieja) no se copia ni se baja el marcador.
@@ -37,6 +39,7 @@ CARPETA_DE_COPIAS = "backups"
 PATRON_DE_COPIAS = "database_pre-v*.db"
 
 _VERSION = re.compile(r"^(\d+)\.(\d+)\.(\d+)")
+_NOMBRE_DE_COPIA = re.compile(r"^database_pre-v(.+?)_\d{4}-\d{2}-\d{2}_\d{6}\.db$")
 
 
 class RespaldoError(RuntimeError):
@@ -109,13 +112,29 @@ def _copiar_con_api_de_sqlite(origen: Path, destino: Path) -> None:
         src.close()
 
 
-def _rotar(carpeta: Path) -> None:
+def _version_de_la_copia(copia: Path) -> str | None:
+    """``database_pre-v0.13.1_2026-12-06_140500.db`` -> ``"0.13.1"``."""
+    m = _NOMBRE_DE_COPIA.match(copia.name)
+    return m.group(1) if m else None
+
+
+def _rotar(carpeta: Path, version_actual: str) -> None:
+    """Deja las últimas ``COPIAS_A_CONSERVAR`` y nunca borra la última copia
+    de una versión anterior a ``version_actual``: es la base tal como estaba
+    antes de migrar, y es la que hace falta si la migración sale mal."""
     copias = sorted(
         carpeta.glob(PATRON_DE_COPIAS),
         key=lambda p: (p.stat().st_mtime_ns, p.name),
         reverse=True,
     )
-    for vieja in copias[COPIAS_A_CONSERVAR:]:
+    conservar = set(copias[:COPIAS_A_CONSERVAR])
+    for c in copias:
+        if _version_de_la_copia(c) != version_actual:
+            conservar.add(c)  # la más nueva de una versión anterior
+            break
+    for vieja in copias:
+        if vieja in conservar:
+            continue
         try:
             vieja.unlink()
         except OSError:
@@ -147,6 +166,16 @@ def respaldar_antes_de_migrar(eng, version: str) -> Path | None:
         return None
 
     carpeta = ruta.parent / CARPETA_DE_COPIAS
+    previas = list(carpeta.glob(f"database_pre-v{version}_*.db")) if carpeta.is_dir() else []
+    if previas:
+        # Ya se copió la base de este intento y la migración no llegó a
+        # marcarla (falló): lo que hay ahora puede estar a medio migrar, así
+        # que NO se vuelve a copiar (pisaría la copia buena al rotar).
+        logger.warning(
+            "La base sigue sin marcar como migrada a %s; se conserva la copia previa %s.",
+            version, max(previas, key=lambda p: p.stat().st_mtime_ns).name,
+        )
+        return None
     nombre = f"database_pre-v{version}_{datetime.now():%Y-%m-%d_%H%M%S}.db"
     destino = carpeta / nombre
     temporal = carpeta / (nombre + ".tmp")
@@ -165,7 +194,7 @@ def respaldar_antes_de_migrar(eng, version: str) -> Path | None:
             f"disco o revisá los permisos de {carpeta} y volvé a abrir la aplicación."
         ) from e
     logger.info("Copia de seguridad previa a migrar: %s", destino)
-    _rotar(carpeta)
+    _rotar(carpeta, version)
     return destino
 
 
