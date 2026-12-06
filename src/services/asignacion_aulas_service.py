@@ -1043,7 +1043,6 @@ def solve(
             tipo_resuelto={},
             over={},
             under={},
-            alpha_resuelto={},
             solver_seconds=elapsed,
             error_message=(
                 f"El solver se quedó sin tiempo ({config.timeout_seconds}s) "
