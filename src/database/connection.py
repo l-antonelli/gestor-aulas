@@ -4,6 +4,7 @@ import json
 import os
 import logging
 import re
+import threading
 import uuid as uuid_mod
 from typing import Generator
 
@@ -207,13 +208,8 @@ def _run_migrations(eng):
                 # Column already exists — safe to ignore
                 conn.rollback()
 
-    # Data migration: populate horas_teoria/horas_laboratorio from horas_semanales
-    with eng.connect() as conn:
-        conn.exec_driver_sql(
-            "UPDATE materias SET horas_teoria = horas_semanales, horas_laboratorio = 0 "
-            "WHERE horas_teoria IS NULL AND horas_semanales IS NOT NULL"
-        )
-        conn.commit()
+    # Data migration (una vez): horas_teoria/horas_laboratorio desde horas_semanales.
+    _migrate_horas_teoria_desde_semanales(eng)
 
     # Data migration: DictadoDB.virtual paso a Optional[bool] con
     # semantica "None = heredar de materia". Los dictados cuyo `virtual`
@@ -301,6 +297,52 @@ def _run_migrations(eng):
     # 2026-10-01: renumeración correlativa de las restricciones del LP
     # (R1–R12) en corridas y validaciones guardadas. Una sola vez.
     _migrate_codigos_restricciones(eng)
+
+
+def _migracion_aplicada(conn, nombre: str) -> bool:
+    """¿Ya corrió la migración de datos ``nombre``? Crea el registro
+    ``migraciones_de_datos`` si no existe. Para las migraciones que NO
+    pueden repetirse en cada arranque porque deshacerían cambios del
+    usuario (D-034)."""
+    conn.exec_driver_sql(
+        "CREATE TABLE IF NOT EXISTS migraciones_de_datos ("
+        "nombre VARCHAR PRIMARY KEY, aplicada_en VARCHAR NOT NULL)"
+    )
+    return conn.exec_driver_sql(
+        "SELECT 1 FROM migraciones_de_datos WHERE nombre = ?", (nombre,)
+    ).fetchone() is not None
+
+
+def _marcar_migracion(conn, nombre: str) -> None:
+    """Registra la migración de datos ``nombre`` como aplicada (idempotente).
+    No hace commit: lo hace quien la llama junto con sus cambios."""
+    conn.exec_driver_sql(
+        "CREATE TABLE IF NOT EXISTS migraciones_de_datos ("
+        "nombre VARCHAR PRIMARY KEY, aplicada_en VARCHAR NOT NULL)"
+    )
+    conn.exec_driver_sql(
+        "INSERT OR IGNORE INTO migraciones_de_datos (nombre, aplicada_en) "
+        "VALUES (?, datetime('now'))",
+        (nombre,),
+    )
+
+
+def _migrate_horas_teoria_desde_semanales(eng):
+    """Completa ``horas_teoria`` (= ``horas_semanales``) y pone
+    ``horas_laboratorio`` en 0 en las materias legadas que sólo tenían horas
+    semanales. UNA SOLA VEZ: antes corría en cada arranque y, si el usuario
+    dejaba la teoría vacía con horas semanales cargadas, la volvía a llenar y
+    borraba las horas de laboratorio."""
+    nombre = "horas_teoria_desde_semanales"
+    with eng.connect() as conn:
+        if _migracion_aplicada(conn, nombre):
+            return
+        conn.exec_driver_sql(
+            "UPDATE materias SET horas_teoria = horas_semanales, horas_laboratorio = 0 "
+            "WHERE horas_teoria IS NULL AND horas_semanales IS NOT NULL"
+        )
+        _marcar_migracion(conn, nombre)
+        conn.commit()
 
 
 def _migrate_schedules_nullable_ciclo(eng):
@@ -472,7 +514,7 @@ def _migrate_aulas_sede_y_uuid(eng):
                 continue
             sede_id = str(uuid_mod.uuid4())
             conn.exec_driver_sql(
-                "INSERT INTO sedes (id, nombre) VALUES (?, ?)",
+                "INSERT INTO sedes (id, nombre, es_default_comunes) VALUES (?, ?, 0)",
                 (sede_id, nombre),
             )
             sede_nombre_to_id[nombre] = sede_id
@@ -536,6 +578,9 @@ def _migrate_aulas_sede_y_uuid(eng):
                         (json.dumps(details), run_id),
                     )
 
+        # Hay sedes (las del string legacy): la semilla "Pellegrini" ya no
+        # corresponde, ni siquiera si el usuario las borra después.
+        _marcar_migracion(conn, "sede_por_defecto")
         conn.commit()
         logger.info(
             "Migration complete: %d sede(s), %d id(s) remapeados a UUID",
@@ -573,14 +618,19 @@ def _migrate_aulas_drop_legacy_sede(eng):
                 capacidad INTEGER NOT NULL,
                 tipo VARCHAR NOT NULL DEFAULT 'teorica',
                 descripcion VARCHAR NOT NULL DEFAULT '',
+                activa BOOLEAN NOT NULL DEFAULT 1,
                 FOREIGN KEY (sede_id) REFERENCES sedes (id)
             )
         """)
-        conn.exec_driver_sql("""
+        # `activa` la agrega el ALTER TABLE de `_run_migrations` ANTES de
+        # esta recreación: hay que copiarla, si no la recreación la borra y
+        # la base de una versión antigua tarda un arranque más en estabilizarse.
+        activa = "COALESCE(activa, 1)" if "activa" in col_names else "1"
+        conn.exec_driver_sql(f"""
             INSERT INTO aulas_tmp
-                (id, sede_id, codigo_aula, nombre, capacidad, tipo, descripcion)
+                (id, sede_id, codigo_aula, nombre, capacidad, tipo, descripcion, activa)
             SELECT id, sede_id, codigo_aula, nombre, capacidad, tipo,
-                   COALESCE(descripcion, '')
+                   COALESCE(descripcion, ''), {activa}
             FROM aulas
         """)
         conn.exec_driver_sql("DROP TABLE aulas")
@@ -598,13 +648,15 @@ def _migrate_dictado_virtual_a_nullable(eng):
     """Migra DictadoDB.virtual de NOT NULL a nullable + pasa a NULL las
     filas cuyo valor coincide con MateriaDB.virtual (heredan del padre).
 
-    Dos pasos:
+    Dos pasos, ambos SÓLO al convertir el esquema viejo:
     1. Recrear la tabla si `virtual` sigue siendo NOT NULL (SQLite no
        soporta ALTER COLUMN).
-    2. UPDATE de los coincidentes a NULL.
+    2. UPDATE de los coincidentes a NULL. En el modelo viejo `virtual` era
+       una copia de la materia, no una elección del usuario.
 
-    Idempotente: si `virtual` ya es nullable y no hay filas para pasar
-    a NULL, es no-op.
+    Con `virtual` ya nullable es no-op: un Presencial/Virtual elegido en un
+    dictado se conserva aunque coincida con el de la materia (D-033 b). Antes
+    el paso 2 corría en cada arranque y lo devolvía a "Heredar".
     """
     with eng.connect() as conn:
         rows = conn.exec_driver_sql("PRAGMA table_info(dictados)").fetchall()
@@ -653,22 +705,22 @@ def _migrate_dictado_virtual_a_nullable(eng):
             )
             conn.commit()
 
-        # Paso 2: pasar a NULL los que coinciden con la materia (heredan).
-        result = conn.exec_driver_sql(
-            "UPDATE dictados SET virtual = NULL "
-            "WHERE virtual IS NOT NULL AND EXISTS ("
-            "  SELECT 1 FROM materias m "
-            "  WHERE m.codigo = dictados.materia_codigo "
-            "    AND CAST(m.virtual AS INTEGER) = CAST(dictados.virtual AS INTEGER)"
-            ")"
-        )
-        conn.commit()
-        if result.rowcount:
-            logger.info(
-                "Migration: dictado.virtual → NULL en %d filas "
-                "(coinciden con materia.virtual, heredan).",
-                result.rowcount,
+            # Paso 2: pasar a NULL los que coinciden con la materia (heredan).
+            result = conn.exec_driver_sql(
+                "UPDATE dictados SET virtual = NULL "
+                "WHERE virtual IS NOT NULL AND EXISTS ("
+                "  SELECT 1 FROM materias m "
+                "  WHERE m.codigo = dictados.materia_codigo "
+                "    AND CAST(m.virtual AS INTEGER) = CAST(dictados.virtual AS INTEGER)"
+                ")"
             )
+            conn.commit()
+            if result.rowcount:
+                logger.info(
+                    "Migration: dictado.virtual → NULL en %d filas "
+                    "(coinciden con materia.virtual, heredan).",
+                    result.rowcount,
+                )
 
 
 def _migrate_dictado_drop_activo(eng):
@@ -1372,8 +1424,8 @@ def _migrate_grupo_materia_schema_v2(eng):
        de <Carrera>" se auto-asocian a esa carrera. Los transversales
        (F/FB/FI/CE) no se auto-asocian.
 
-    Idempotente: si la columna ``modo`` no existe, no hace nada; si
-    las asociaciones ya están creadas, no las duplica.
+    Idempotente: si la columna ``modo`` no existe no recrea nada. La
+    auto-asociación a la carrera es de una vez (``migraciones_de_datos``).
     """
     with eng.connect() as conn:
         # ¿Existe la tabla `grupo_materia`? En DBs pre-refactor no.
@@ -1431,6 +1483,13 @@ def _migrate_grupo_materia_schema_v2(eng):
         if not tabla_carrera:
             return
 
+        # Una sola vez: antes se repetía en cada arranque y volvía a asociar
+        # el grupo a su carrera aunque el usuario hubiera quitado la
+        # asociación.
+        nombre_migracion = "grupos_especificas_asociadas_a_carrera"
+        if _migracion_aplicada(conn, nombre_migracion):
+            return
+
         grupos = conn.exec_driver_sql(
             "SELECT id, nombre FROM grupo_materia "
             "WHERE nombre LIKE 'Específicas de %'"
@@ -1459,6 +1518,7 @@ def _migrate_grupo_materia_schema_v2(eng):
                 "VALUES (?, ?)",
                 (grupo_id, cod),
             )
+        _marcar_migracion(conn, nombre_migracion)
         conn.commit()
 
 
@@ -1608,32 +1668,78 @@ def _migrate_grupo_materia_sede_pk(eng):
 
 
 def _seed_default_sede_if_empty(conn):
-    """Sembrar sede 'Pellegrini' si la tabla está vacía.
+    """Sembrar sede 'Pellegrini' si la tabla está vacía. UNA SOLA VEZ.
 
     Se invoca cuando creamos la DB desde cero (sin filas legacy en aulas).
-    Garantiza que la UI de creación de aulas siempre tenga al menos una
-    sede para elegir.
+    Garantiza que la UI de creación de aulas tenga al menos una sede para
+    elegir al empezar. Queda registrada aunque ya hubiera sedes: si el
+    usuario las borra todas después, no se vuelven a crear en cada arranque.
     """
+    nombre = "sede_por_defecto"
+    if _migracion_aplicada(conn, nombre):
+        return
     n = conn.exec_driver_sql("SELECT COUNT(*) FROM sedes").fetchone()[0]
     if n > 0:
+        _marcar_migracion(conn, nombre)
+        conn.commit()
         return
     conn.exec_driver_sql(
-        "INSERT INTO sedes (id, nombre) VALUES (?, ?)",
+        # `es_default_comunes` va explícito: cuando la tabla la crea
+        # `create_all` (base nueva) la columna es NOT NULL sin default; el
+        # `DEFAULT 0` sólo lo tienen las bases migradas con ALTER TABLE.
+        "INSERT INTO sedes (id, nombre, es_default_comunes) VALUES (?, ?, 0)",
         (str(uuid_mod.uuid4()), "Pellegrini"),
     )
+    _marcar_migracion(conn, nombre)
     conn.commit()
 
 
-def init_db():
-    """Initialize database tables. Call once at app startup."""
+# Bases ya migradas en este proceso (clave: URL del motor). Streamlit
+# re-ejecuta cada página en cada interacción y cada página llama
+# `init_db()`; el módulo se importa una sola vez por proceso, así que esta
+# marca persiste entre reruns y sesiones. Es por URL (no un booleano) para
+# que cambiar de base —tests, scripts— vuelva a migrar.
+_bases_migradas: set[str] = set()
+_init_lock = threading.Lock()
+
+
+def reset_init_state() -> None:
+    """Olvida qué bases se migraron: el próximo `init_db()` migra de nuevo
+    (equivale a un arranque nuevo de la app). Para tests."""
+    with _init_lock:
+        _bases_migradas.clear()
+
+
+def init_db(force: bool = False):
+    """Crea las tablas y migra la base, **una sola vez por proceso**.
+
+    Las páginas lo llaman en cada rerun; sólo la primera llamada sobre una
+    base hace trabajo. Si la migración falla la base no queda marcada y la
+    próxima llamada reintenta. ``force=True`` migra aunque ya se haya hecho.
+    Antes de migrar una base existente con una versión nueva de la app hace
+    una copia de seguridad (``respaldo.py``).
+    """
     # Importar change_log_service registra los hooks SQLAlchemy sobre
     # las entidades trackeadas ANTES de crear las tablas (para que
     # `ChangeLogDB.__table__` este en el metadata al momento de
     # `create_all`). Idempotente: los hooks se registran una sola vez
     # aunque init_db se llame multiples veces.
     from src.services import change_log_service  # noqa: F401
-    SQLModel.metadata.create_all(engine)
-    _run_migrations(engine)
+    from src.database import respaldo
+
+    clave = str(engine.url)
+    with _init_lock:
+        if not force and clave in _bases_migradas:
+            return
+        # Si la versión de la app cambió desde la última vez, copia la base
+        # ANTES de tocarla; si la copia falla, levanta RespaldoError y no
+        # migra (la base no queda marcada: la próxima llamada reintenta).
+        version = respaldo.version_de_la_app()
+        respaldo.respaldar_antes_de_migrar(engine, version)
+        SQLModel.metadata.create_all(engine)
+        _run_migrations(engine)
+        respaldo.marcar_version(engine, version)
+        _bases_migradas.add(clave)
 
 
 def get_session() -> Generator[Session, None, None]:
