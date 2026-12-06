@@ -51,6 +51,7 @@ from src.database.models import (
 from src.services.comision_service import (
     get_or_create_comision_by_numero,
     list_comisiones_for_schedule_materia,
+    numeros_para_n_comisiones,
 )
 from src.services.schedule_service import (
     add_schedule_entry,
@@ -569,7 +570,7 @@ def render_schedule_materia_detail(
     ncom_key = f"{_kp}_ncom"
     ic3.markdown("**Comisiones:**")
     n_com = ic4.number_input(
-        "n_com", value=st.session_state.get(ncom_key, derived_ncom),
+        "n_com", value=_ncom_a_mostrar(st.session_state, ncom_key, derived_ncom),
         min_value=1,
         key=ncom_key,
         label_visibility="collapsed",
@@ -579,6 +580,17 @@ def render_schedule_materia_detail(
             "'Reasignar comisiones' para redistribuir las clases."
         ),
     )
+
+    # Números de comisión: los que existen (la cátedra puede haber usado 101
+    # y 102) más los libres hasta n_com (H4). Lo usan el botón de reasignar y
+    # el desplegable "Comisión".
+    with next(get_session()) as _sopt:
+        _numeros_existentes = [
+            c.numero for c in _build_comisiones_map(
+                _sopt, schedule_id, materia_codigo,
+            ).values()
+        ]
+    _numeros_de_comision = numeros_para_n_comisiones(_numeros_existentes, n_com)
 
     # --- Botón Reasignar comisiones ---
     cached_has_changes = st.session_state.get(
@@ -597,7 +609,9 @@ def render_schedule_materia_detail(
                if cached_has_changes else "")
         ),
     ):
-        new_assignments = _reassign_round_robin(entries, n_com)
+        new_assignments = _reassign_round_robin(
+            entries, n_com, numeros=_numeros_de_comision,
+        )
         # Persistir directamente en DB. `new_assignments` mapea
         # entry_id -> numero de comisión; resolvemos cada numero a un
         # ComisionDB (creándola si no existe) y guardamos comision_id.
@@ -631,7 +645,7 @@ def render_schedule_materia_detail(
         st.rerun()
 
     # --- Data editor con entries ---
-    com_options = list(range(1, n_com + 1))
+    com_options = _numeros_de_comision
 
     init_key = f"{_kp}_init_df"
     saved_key = f"{_kp}_saved"
@@ -939,6 +953,23 @@ def render_schedule_materia_detail(
 # Helpers
 # =============================================================================
 
+def _ncom_a_mostrar(state, ncom_key: str, derivado: int) -> int:
+    """Valor que debe mostrar el campo "Comisiones" (H3 de la auditoría).
+
+    El campo tiene ``key``: tras la primera vez Streamlit ignora ``value=`` y
+    quedaba con el número viejo aunque las comisiones cambiaran por otro
+    camino (importar, otra pantalla). Se reinicia a lo derivado sólo cuando lo
+    derivado cambió desde la última vez; si no cambió, se respeta lo que el
+    usuario puso. Asignar ``state[ncom_key]`` **antes** de crear el widget es
+    lo que le avisa al navegador del valor nuevo.
+    """
+    marca = f"{ncom_key}__derivado"
+    if state.get(marca) != derivado or ncom_key not in state:
+        state[marca] = derivado
+        state[ncom_key] = derivado
+    return state[ncom_key]
+
+
 def _derive_n_comisiones(
     entries: list[ScheduleEntryDB],
     schedule_id: str | None = None,
@@ -967,7 +998,9 @@ def _derive_n_comisiones(
                 )
             ]
         if _nums:
-            return max(max(_nums), _max_paralelas_in_entries(entries), 1)
+            # H4: la cantidad es cuántas comisiones hay, no el mayor código
+            # (101 y 102 son 2, no 102).
+            return max(len(set(_nums)), _max_paralelas_in_entries(entries), 1)
     if not entries:
         return 1
     # Resolver los numeros de las comisiones referenciadas.
@@ -984,9 +1017,10 @@ def _derive_n_comisiones(
                 _stmt = _stmt.where(
                     ComisionDB.materia_codigo == materia_codigo
                 )
-            for c in _s.exec(_stmt).all():
-                if c.numero > max_com:
-                    max_com = c.numero
+            # (cantidad de comisiones distintas, no el mayor número)
+            max_com = max(
+                len({c.numero for c in _s.exec(_stmt).all()}), 1,
+            )
     # Constraint: paralelas
     paralelas = _max_paralelas_in_entries(entries)
     return max(max_com, paralelas, 1)
@@ -1022,12 +1056,18 @@ def _max_clases_paralelas(valid_df: pd.DataFrame) -> int:
 
 def _reassign_round_robin(
     entries: list[ScheduleEntryDB], n_com: int,
+    numeros: list[int] | None = None,
 ) -> dict[str, int]:
     """Redistribuye entries entre comisiones balanceando por horas.
+
+    ``numeros`` son los números de comisión sobre los que repartir (por
+    defecto 1..n_com); con códigos de la cátedra (101, 102) se reparte entre
+    esos y no se inventan comisiones nuevas.
 
     Returns:
         dict de {entry_id: comision}.
     """
+    numeros = list(numeros) if numeros else list(range(1, n_com + 1))
     # Agrupar por slot (día + hora_inicio + hora_fin) — clases paralelas
     # van a comisiones distintas
     slot_groups: dict[tuple, list[ScheduleEntryDB]] = {}
@@ -1039,7 +1079,7 @@ def _reassign_round_robin(
         )
         slot_groups.setdefault(key, []).append(e)
 
-    com_hours: dict[int, float] = {c: 0.0 for c in range(1, n_com + 1)}
+    com_hours: dict[int, float] = {c: 0.0 for c in numeros}
     assignments: dict[str, int] = {}
 
     for key in sorted(
@@ -1058,14 +1098,14 @@ def _reassign_round_robin(
             # Paralelas: a comisiones distintas, prefiriendo las que
             # tienen menos horas
             avail = sorted(
-                range(1, n_com + 1), key=lambda c: com_hours[c]
+                numeros, key=lambda c: com_hours[c]
             )
             for i, e in enumerate(group):
                 cn = avail[i % len(avail)]
                 assignments[e.id] = cn
                 com_hours[cn] += dur
         else:
-            cn = min(range(1, n_com + 1), key=lambda c: com_hours[c])
+            cn = min(numeros, key=lambda c: com_hours[c])
             assignments[group[0].id] = cn
             com_hours[cn] += dur
 

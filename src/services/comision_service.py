@@ -183,6 +183,22 @@ def create_comision_for_plan(
     return com
 
 
+def numeros_para_n_comisiones(existentes, n: int) -> list[int]:
+    """Números de comisión que se ofrecen para una materia con ``n``
+    comisiones: los que ya existen (la cátedra puede haber numerado 101 y
+    102, o dejar un hueco) y, si faltan, los enteros libres más chicos desde
+    1. Nunca oculta una comisión que existe. Hallazgo H4 de la auditoría: la
+    cantidad no es el mayor código, así que 101 y 102 son 2 comisiones y no
+    102."""
+    numeros = sorted({int(x) for x in existentes if int(x) >= 1})
+    candidato = 1
+    while len(numeros) < max(n, 1):
+        if candidato not in numeros:
+            numeros.append(candidato)
+        candidato += 1
+    return sorted(numeros)
+
+
 def _ajustar_pesos_a_uno(
     comisiones: list[ComisionDB], *, suma_objetivo: float = 1.0,
 ) -> None:
