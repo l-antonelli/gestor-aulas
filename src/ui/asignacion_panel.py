@@ -628,7 +628,6 @@ def _cargar_defaults_desde_ultima_corrida(
             "lambda_under": last_run.lambda_under,
             "tol_over": last_run.tol_over,
             "tol_under": last_run.tol_under,
-            "activar_alpha": last_run.activar_alpha,
             "respetar_ediciones_manuales":
                 last_run.respetar_ediciones_manuales,
             "timeout_seconds": last_run.timeout_seconds,
@@ -650,8 +649,6 @@ def _cargar_defaults_desde_ultima_corrida(
             f"{key_ns}_forzar_misma_sede":
                 bool(ra.get("forzar_misma_sede_por_comision", False)),
             f"{key_ns}_strict_r5": bool(ra.get("strict_r5", True)),
-            f"{key_ns}_activar_alpha":
-                bool(ra.get("activar_alpha", False)),
             f"{key_ns}_respetar": bool(
                 ra.get("respetar_ediciones_manuales", True)
             ),
@@ -976,20 +973,6 @@ def _render_config_form(
             # no se ofrece en la interfaz y la corrida siempre lo deja
             # en 0. Ver LPConfig.lambda_intersede.
 
-            activar_alpha = st.toggle(
-                "Redistribuir pesos entre comisiones (experimental)",
-                value=False,
-                help=(
-                    "Permite que la asignación redistribuya el peso "
-                    "relativo de las comisiones del mismo dictado "
-                    "para mejorar el ajuste a la capacidad "
-                    "disponible. Los pesos propuestos se muestran "
-                    "como diferencia y se aplican sólo si los "
-                    "confirmás."
-                ),
-                key=f"{key_ns}_activar_alpha",
-            )
-
         submitted = st.form_submit_button("🚀 Asignar aulas", type="primary")
 
     if not submitted:
@@ -1006,7 +989,6 @@ def _render_config_form(
         strict_r5=bool(strict_r5),
         timeout_seconds=int(timeout),
         respetar_ediciones_manuales=bool(respetar),
-        activar_alpha=bool(activar_alpha),
         forzar_misma_sede_por_comision=bool(forzar_misma_sede),
         modos_por_grupo=modos_por_grupo,
         fecha_desde=fecha_desde,
@@ -1319,7 +1301,6 @@ def _render_veredicto(run: LPRunDB) -> None:
             "Tolerancia sobre-ocupación": run.tol_over,
             "Tolerancia sub-utilización": run.tol_under,
             "Respetar ediciones manuales": run.respetar_ediciones_manuales,
-            "Redistribuir pesos entre comisiones": run.activar_alpha,
             "Tiempo máximo de resolución (s)": run.timeout_seconds,
         })
 

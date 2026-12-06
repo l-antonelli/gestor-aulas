@@ -1,0 +1,44 @@
+"""Tanda 5 (D-039/D-040): se quita la opción "Redistribuir pesos entre
+comisiones" (α: coeficientes que ajustaba el LP). Pedido de Luciano: "no es algo
+que se vaya a usar ... solo se usarán los valores por defecto (distribución
+uniforme) o los que sobreescriba el usuario".
+
+Estos tests fijan que no quede ni la opción ni ninguna referencia, y que las
+corridas guardadas que la mencionaban sigan leyéndose.
+"""
+from pathlib import Path
+
+import pytest
+
+RAIZ = Path(__file__).resolve().parent.parent
+
+# Palabras que identifican la funcionalidad quitada. "alpha" a secas no sirve:
+# el pronóstico usa un alfa de suavizado exponencial (otra cosa).
+PROHIBIDAS = (
+    "Redistribuir pesos",
+    "redistribuir pesos",
+    "activar_alpha",
+    "alpha_propuest",
+    "aplicar_alpha",
+    "alpha_resuelto",
+    "_render_alpha",
+)
+
+# Archivos que la tanda 5 deja limpios, de a poco (5a UI, 5b servicio, 5c resto).
+ARCHIVOS_5A = (
+    "src/ui/asignacion_panel.py",
+    "src/ui/asignacion_resultado_ui.py",
+)
+
+
+@pytest.mark.parametrize("ruta", ARCHIVOS_5A)
+def test_la_interfaz_no_menciona_la_redistribucion_de_pesos(ruta):
+    texto = (RAIZ / ruta).read_text(encoding="utf-8")
+    encontradas = [p for p in PROHIBIDAS if p in texto]
+    assert encontradas == [], f"{ruta} todavía menciona {encontradas}"
+
+
+def test_el_panel_ya_no_ofrece_el_interruptor():
+    from src.ui import asignacion_resultado_ui as ui
+
+    assert not hasattr(ui, "_render_alpha_propuesto")

@@ -3166,109 +3166,6 @@ def _render_diagnostico_infactibilidad(
                     )
 
 
-def _render_alpha_propuesto(
-    session: Session, run: LPRunDB, alpha_diff: list[dict], key_ns: str,
-) -> None:
-    """Diff entre los pesos actuales y los propuestos por el LP.
-    Botones para aplicar o descartar la propuesta.
-    """
-    # Filtramos sólo los cambios significativos (>1pp).
-    cambios = [
-        d for d in alpha_diff
-        if abs(d.get("delta", 0)) > 0.01
-    ]
-    if not cambios:
-        st.success(
-            "🟢 Los pesos actuales ya estaban óptimos. "
-            "La asignación no propone cambios."
-        )
-        return
-
-    # Lookup de comisiones y materias para mostrar nombres.
-    com_ids = [d["comision_id"] for d in cambios]
-    coms = list(session.exec(
-        select(ComisionDB).where(ComisionDB.id.in_(com_ids))  # type: ignore[attr-defined]
-    ).all())
-    com_map = {c.id: c for c in coms}
-    mat_codes = {c.materia_codigo for c in coms}
-    from src.database.models import MateriaDB as _Mat
-    mats = list(session.exec(
-        select(_Mat).where(_Mat.codigo.in_(mat_codes))  # type: ignore[attr-defined]
-    ).all()) if mat_codes else []
-    mat_map = {m.codigo: m for m in mats}
-
-    rows = []
-    for d in cambios:
-        com = com_map.get(d["comision_id"])
-        mat = mat_map.get(com.materia_codigo) if com else None
-        rows.append({
-            "Materia": mat.nombre if mat else (
-                com.materia_codigo if com else "?"
-            ),
-            "Comisión": com.nombre if com else d["comision_id"][:8],
-            "Peso actual": d["alpha_actual"],
-            "Peso propuesto": d["alpha_propuesto"],
-            "Δ": d["delta"],
-        })
-    df = pd.DataFrame(rows)
-
-    st.markdown("**🔄 Pesos propuestos para redistribuir capacidad**")
-    st.caption(
-        "La asignación propone redistribuir el peso relativo de las "
-        "comisiones del mismo dictado para mejorar el ajuste a la "
-        "capacidad disponible. Las aulas asignadas en esta corrida "
-        "**asumen los pesos propuestos**. Si descartás la propuesta, "
-        "los pesos quedan como estaban pero las aulas asignadas pueden "
-        "no ser óptimas para esos pesos viejos."
-    )
-
-    def _color_delta(v):
-        if v > 0.01:
-            return "background-color: #d4edda; color: #155724"  # verde (sube)
-        if v < -0.01:
-            return "background-color: #f8d7da; color: #721c24"  # rojo (baja)
-        return ""
-
-    styled = df.style.map(_color_delta, subset=["Δ"]).format({
-        "Peso actual": "{:.2f}",
-        "Peso propuesto": "{:.2f}",
-        "Δ": "{:+.2f}",
-    })
-    st.dataframe(styled, width='stretch', hide_index=True)
-
-    # Estado de aplicación: lo cacheamos en session_state para que tras
-    # apretar "Aplicar" no se vuelva a mostrar como propuesta pendiente.
-    applied_key = f"{key_ns}_alpha_applied_{run.id}"
-    if st.session_state.get(applied_key):
-        st.success("✅ Pesos aplicados. Los nuevos valores quedaron guardados.")
-        return
-
-    col_ok, col_no = st.columns(2)
-    with col_ok:
-        if st.button("Aplicar nuevos pesos", type="primary",
-                     key=f"{key_ns}_aplicar_alpha"):
-            from src.services.asignacion_aulas_service import (
-                aplicar_alpha_propuesto,
-            )
-            alpha_dict = {
-                d["comision_id"]: d["alpha_propuesto"] for d in alpha_diff
-            }
-            n = aplicar_alpha_propuesto(
-                session, run.plan_cursada_id, alpha_dict,
-            )
-            st.session_state[applied_key] = True
-            st.success(f"{n} comisión(es) actualizada(s).")
-            st.rerun()
-    with col_no:
-        if st.button("Descartar propuesta",
-                     key=f"{key_ns}_descartar_alpha"):
-            st.info(
-                "Los pesos quedan como estaban. Si querés coherencia "
-                "con esos pesos, volvé a correr la asignación con la "
-                "opción de redistribución desactivada."
-            )
-
-
 def render_resultado(
     session: Session, run: LPRunDB, key_ns: str = "asig_res",
 ) -> None:
@@ -3416,11 +3313,6 @@ def render_resultado(
     # asignador) es el lugar único para chequear salud estructural
     # antes de correr. El diagnóstico post-solve queda reservado
     # exclusivamente a runs infactibles (bloque de arriba).
-
-    # Ajustes avanzados (α) — sólo si aplica.
-    alpha_diff = details.get("alpha_propuestos", [])
-    if run.activar_alpha and alpha_diff:
-        _render_alpha_propuesto(session, run, alpha_diff, key_ns)
 
     df = _build_dataframe(session, run)
     if df.empty:
