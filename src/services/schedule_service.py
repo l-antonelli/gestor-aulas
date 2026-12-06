@@ -529,10 +529,22 @@ def duplicate_schedule(
 
 
 def delete_schedule(session: Session, schedule_id: str) -> None:
-    """Borrar un schedule, sus entries y sus conflictos ignorados."""
+    """Borrar un schedule, sus entries, sus comisiones y sus conflictos
+    ignorados.
+
+    Las comisiones del cronograma (``ComisionDB.schedule_id``) se borran
+    también (H5 de la auditoría de comisiones: antes quedaban huérfanas en la
+    base). Los planes generados desde él tienen sus propias comisiones y no se
+    tocan.
+    """
     entries = get_schedule_entries(session, schedule_id)
     for e in entries:
         session.delete(e)
+    session.flush()  # las entries apuntan a las comisiones: van primero
+    for c in session.exec(
+        select(ComisionDB).where(ComisionDB.schedule_id == schedule_id)
+    ).all():
+        session.delete(c)
     for f in session.exec(
         select(ScheduleIgnoredConflictDB)
         .where(ScheduleIgnoredConflictDB.schedule_id == schedule_id)
