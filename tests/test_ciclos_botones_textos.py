@@ -268,7 +268,7 @@ def test_la_pagina_ya_no_nombra_botones_ni_textos_que_cambiaron(pagina, viejo):
     "Recursado de la materia (todos los ciclos)",
     "Modalidad en este ciclo",
     "🎓 La carrera dicta recursado",
-    "Materias con Recursado propio (Sí/No)",
+    "Recursado propio (Sí/No)",
 ])
 def test_la_pagina_usa_los_textos_nuevos(pagina, nuevo):
     assert nuevo in pagina

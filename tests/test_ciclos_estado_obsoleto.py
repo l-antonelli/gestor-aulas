@@ -6,7 +6,7 @@ Causa real (reproducida en el navegador): un control con `key` cuya clave ya
 no está en `session_state` (por ejemplo porque la acción terminó en
 `st.rerun()` antes de dibujarlo) se vuelve a crear con `index=`/`value=`,
 pero el navegador conserva el valor viejo de ese control: el servidor cree
-que muestra "No" y la pantalla sigue en "Según Carrera". Sólo asignar
+que muestra "No" y la pantalla sigue en "Como la carrera". Sólo asignar
 `session_state[key]` antes de crear el control le avisa al navegador
 (`set_value` del protocolo). AppTest no ve el navegador, así que los tests
 miran ese indicador.
@@ -56,29 +56,29 @@ class TestReconciliarWidget:
         assert reconciliar_widget(estado, base, "k", "No") == "sincronizado"
 
     def test_base_cambio_y_no_se_edito_refresca_el_control(self):
-        estado, base = {"k": "Según Carrera"}, {"k": "Según Carrera"}
+        estado, base = {"k": "Como la carrera"}, {"k": "Como la carrera"}
         assert reconciliar_widget(estado, base, "k", "No") == "refrescado"
         assert estado["k"] == "No" and base["k"] == "No"
 
     def test_edicion_propia_sin_cambio_en_la_base_es_pendiente(self):
-        estado, base = {"k": "Sí"}, {"k": "Según Carrera"}
-        assert reconciliar_widget(estado, base, "k", "Según Carrera") == "editado"
+        estado, base = {"k": "Sí"}, {"k": "Como la carrera"}
+        assert reconciliar_widget(estado, base, "k", "Como la carrera") == "editado"
         assert estado["k"] == "Sí"
 
     def test_si_la_base_cambia_debajo_de_una_edicion_gana_la_base(self):
-        estado, base = {"k": "Sí"}, {"k": "Según Carrera"}
+        estado, base = {"k": "Sí"}, {"k": "Como la carrera"}
         assert reconciliar_widget(estado, base, "k", "No") == "reemplazado"
         assert estado["k"] == "No" and base["k"] == "No"
 
     def test_la_edicion_que_coincide_con_la_base_nueva_queda_sincronizada(self):
-        estado, base = {"k": "No"}, {"k": "Según Carrera"}
+        estado, base = {"k": "No"}, {"k": "Como la carrera"}
         assert reconciliar_widget(estado, base, "k", "No") == "sincronizado"
         assert base["k"] == "No"
 
     def test_control_sin_base_registrada_toma_la_de_la_base(self):
         estado, base = {"k": "Sí"}, {}
-        assert reconciliar_widget(estado, base, "k", "Según Carrera") == "editado"
-        assert base["k"] == "Según Carrera"
+        assert reconciliar_widget(estado, base, "k", "Como la carrera") == "editado"
+        assert base["k"] == "Como la carrera"
 
 
 # ---------------------------------------------------------------------------
@@ -172,7 +172,7 @@ def _pendientes(at: AppTest) -> bool:
 def test_si_otra_sesion_cambia_la_base_el_selector_muestra_el_valor_nuevo(base_temporal):
     eng, _ = base_temporal
     at = _abrir()
-    assert _rec(at).value == "Según Carrera"
+    assert _rec(at).value == "Como la carrera"
     _otra_sesion(eng, lambda s: setattr(s.get(MateriaDB, "M1"), "dicta_recursado", False))
     at.run()
     assert _rec(at).value == "No"
@@ -206,7 +206,7 @@ def test_la_edicion_normal_sigue_aplicandose(base_temporal):
 
 def test_virtual_tambien_muestra_la_base_tras_un_cambio(base_temporal):
     eng, _ = base_temporal
-    # (Se usa True porque la migración de `init_db()` normaliza a "Heredar" los
+    # (Se usa True porque la migración de `init_db()` normaliza a "Como la materia" los
     # dictados cuyo valor coincide con el de la materia, que acá es False.)
     at = _abrir()
     _virt(at).select("Presencial")
@@ -275,13 +275,13 @@ def test_tras_omitir_en_regla_el_selector_se_actualiza_sin_salir_de_la_pagina(co
     """El síntoma: 'omití una regla y el selector de Recursado sigue con el valor viejo'."""
     eng = con_materia_sin_dictado
     at = _abrir()
-    assert _rec_m2(at).value == "Según Carrera"
+    assert _rec_m2(at).value == "Como la carrera"
     at.button(key="btn_skip_rule_2026-1C_M2").click()
     at.run()
     with Session(eng) as s:
         assert s.get(MateriaDB, "M2").dicta_recursado is False
     assert _rec_m2(at).value == "No"
-    # Sin esto el navegador sigue mostrando "Según Carrera" (ver docstring).
+    # Sin esto el navegador sigue mostrando "Como la carrera" (ver docstring).
     assert _rec_m2(at).proto.set_value is True
 
 
@@ -295,7 +295,7 @@ def test_tras_promover_a_regla_tambien(con_materia_sin_dictado):
         s.get(MateriaDB, "M2").dicta_recursado = None
         s.commit()
     at.run()
-    assert _rec_m2(at).value == "Según Carrera"
+    assert _rec_m2(at).value == "Como la carrera"
     assert _rec_m2(at).proto.set_value is True
 
 
@@ -320,7 +320,7 @@ def test_descartar_cambios_vuelve_a_mostrar_la_base(base_temporal):
     assert _pendientes(at)
     at.button(key="btn_discard_batch_pending").click()
     at.run()
-    assert _rec(at).value == "Según Carrera"
+    assert _rec(at).value == "Como la carrera"
     assert _rec(at).proto.set_value is True
     assert not _pendientes(at)
 
@@ -354,11 +354,11 @@ def test_virtual_puede_volver_a_heredar_desde_la_pagina(base_temporal):
     _otra_sesion(eng, lambda s: setattr(s.exec(select(DictadoDB)).first(), "virtual", True))
     at = _abrir()
     assert _virt(at).value == "Virtual"
-    _virt(at).select("Heredar")
+    _virt(at).select("Como la materia")
     at.run()
     at.button(key="btn_apply_batch_pending").click()
     at.run()
     with Session(eng) as s:
         assert s.exec(select(DictadoDB)).first().virtual is None
-    assert _virt(at).value == "Heredar"
+    assert _virt(at).value == "Como la materia"
     assert not _pendientes(at)
