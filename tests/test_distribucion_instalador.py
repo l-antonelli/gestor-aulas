@@ -3,8 +3,9 @@
 No ejecutan el instalador ni el lanzador (eso sólo se puede probar en
 Windows): verifican las propiedades que no deben romperse:
 
-- El ZIP portable vigente queda intacto (`start.bat`, `start.command` y
-  `scripts/build_portable_zip.sh` no se modifican).
+- El ZIP portable vigente queda intacto (`start.bat` y `start.command` no se
+  modifican; `scripts/build_portable_zip.sh` sólo suma la exclusión de
+  `data/backups/`, D-050).
 - El lanzador del instalador deja la base del usuario **fuera** de la
   carpeta de la app, para que actualizar no la pise.
 """
@@ -23,8 +24,12 @@ LANZADOR = RAIZ / "installer" / "lanzador.bat"
 HASHES_PORTABLE = {
     "start.bat": "3e3feb8a0bbeff86f83010adafc59cc5de9f628dab09396f7cdebb07aab180cc",
     "start.command": "46fc922a281c6cc74555cfa3e8cecd69f7cd0b932f500a6c5185807054f161ea",
-    "scripts/build_portable_zip.sh": "0569fd5290754e06161c72fd31d60d3b07f5bc0a3c9c375b64c37fd79c1b6fb8",
 }
+
+# build_portable_zip.sh: D-050 levantó la restricción sólo para excluir
+# data/backups/. El resto del script sigue protegido por este hash.
+HASH_ZIP_ORIGINAL = "0569fd5290754e06161c72fd31d60d3b07f5bc0a3c9c375b64c37fd79c1b6fb8"
+EXCLUSION_BACKUPS = "    --exclude='data/backups/' \\\n"
 
 
 @pytest.mark.parametrize("ruta,esperado", sorted(HASHES_PORTABLE.items()))
@@ -501,3 +506,41 @@ def test_la_limpieza_de_la_app_corre_tambien_en_la_desinstalacion_silenciosa(iss
     for palabra in re.findall(r"\b(begin|end)\b", codigo[desde:limpieza], re.I):
         profundidad += 1 if palabra.lower() == "begin" else -1
     assert profundidad == 0, "la limpieza no puede quedar dentro del bloque de la pregunta"
+
+
+# ---------------------------------------------------------------------------
+# D-050: los respaldos de la base del desarrollador no viajan ni en el ZIP ni en el instalador
+# ---------------------------------------------------------------------------
+
+ZIP_SCRIPT = RAIZ / "scripts" / "build_portable_zip.sh"
+
+
+def test_build_portable_zip_solo_cambio_la_exclusion_de_backups():
+    texto = ZIP_SCRIPT.read_text(encoding="utf-8")
+    assert texto.count(EXCLUSION_BACKUPS) == 1, "falta --exclude='data/backups/'"
+    sin_la_linea = texto.replace(EXCLUSION_BACKUPS, "")
+    assert hashlib.sha256(sin_la_linea.encode("utf-8")).hexdigest() == HASH_ZIP_ORIGINAL
+
+
+def test_build_portable_zip_no_copia_data_backups_al_staging(tmp_path):
+    import shutil
+    import subprocess
+
+    if shutil.which("rsync") is None:
+        pytest.skip("rsync no está instalado")
+    excludes = re.findall(r"--exclude='([^']+)'", ZIP_SCRIPT.read_text(encoding="utf-8"))
+    origen = tmp_path / "repo"
+    (origen / "data" / "backups").mkdir(parents=True)
+    (origen / "data" / "database.db").write_text("base")
+    (origen / "data" / "backups" / "database_pre-v0.13.1_2026-12-06_100000.db").write_text("copia")
+    destino = tmp_path / "stage"
+    cmd = ["rsync", "-a", *[f"--exclude={e}" for e in excludes], f"{origen}/", f"{destino}/"]
+    subprocess.run(cmd, check=True)
+    assert (destino / "data" / "database.db").is_file(), "la base inicial sí viaja"
+    assert not (destino / "data" / "backups").exists()
+
+
+def test_iss_tampoco_instala_data_backups(iss):
+    m = re.search(r'Source:\s*"\{#StageDir\}\\\*";.*?Excludes:\s*"([^"]+)"', iss)
+    assert m, "falta el [Files] del staging"
+    assert r"\data\backups" in m.group(1).split(",")
