@@ -948,9 +948,8 @@ class LPRunDB(SQLModel, table=True):
     default muestra la mas reciente (`get_latest_run`). Las anteriores se
     conservan para auditoria y comparacion entre corridas.
 
-    El detalle por horario (gap, aula asignada, t[h] resuelto, alpha[k] si
-    aplica) se guarda serializado en `details_json` para reconstruccion sin
-    recomputar.
+    El detalle por horario (gap, aula asignada, t[h] resuelto) se guarda
+    serializado en `details_json` para reconstruccion sin recomputar.
     """
     __tablename__ = "lp_runs"
 
@@ -968,7 +967,10 @@ class LPRunDB(SQLModel, table=True):
     lambda_under: float = Field(default=1.0, ge=0)
     tol_over: float = Field(default=0.0, ge=0)
     tol_under: float = Field(default=0.20, ge=0)
-    activar_alpha: bool = Field(default=False)
+    # Columna heredada, no se usa: antes guardaba la opción "redistribuir
+    # pesos" del asignador, que se quitó. Siempre False. Se conserva porque en
+    # las bases existentes es NOT NULL sin valor por defecto (D-040).
+    activar_alpha: bool = Field(default=False)  # heredada, no se usa (D-040)
     respetar_ediciones_manuales: bool = Field(default=True)
     timeout_seconds: int = Field(default=300, ge=1)
 
@@ -997,8 +999,7 @@ class LPRunDB(SQLModel, table=True):
     #      "insc": float, "cap": int, "delta": float,
     #      "over": float, "under": float, "estado": "ok"|"sobre"|"sub"},
     #     ...
-    #   ],
-    #   "alpha": {comision_id: float}    # solo si activar_alpha=True
+    #   ]
     # }
     details_json: str = Field(default="{}")
 

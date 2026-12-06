@@ -333,19 +333,15 @@ def _dialog_add_horario():
             with next(get_session()) as session:
                 target_com_id = com_options[new_com_lbl]
                 if target_com_id is None:
-                    max_num = max((c.numero for c in coms), default=0)
-                    new_num = max_num + 1
-                    new_com = ComisionDB(
-                        id=str(uuid.uuid4()),
-                        materia_codigo=materia_codigo,
-                        plan_cursada_id=plan_id,
-                        comision_key=f"{materia_codigo}-{new_num:03d}",
-                        nombre=f"Comision {new_num}",
-                        numero=new_num,
-                        cupo=default_cupo,
+                    # Comisión nueva: deja los pesos de la materia sumando 1
+                    # (H1; corrección R2 de la revisión independiente).
+                    from src.services.comision_service import (
+                        agregar_comision_a_plan,
                     )
-                    session.add(new_com)
-                    session.flush()
+                    new_com = agregar_comision_a_plan(
+                        session, plan_id, materia_codigo,
+                        cupo=default_cupo, commit=False,
+                    )
                     target_com_id = new_com.id
 
                 new_h = HorarioDB(
@@ -1397,18 +1393,13 @@ def _render_tabla_editable_por_materia(
     def _get_or_create_com(session, num: int) -> ComisionDB:
         if num in com_by_num:
             return com_by_num[num]
-        # Crear comision nueva al vuelo
-        new_com = ComisionDB(
-            id=str(uuid.uuid4()),
-            materia_codigo=materia_codigo,
-            plan_cursada_id=plan_id,
-            comision_key=f"{materia_codigo}-{num:03d}",
-            nombre=f"Comision {num}",
-            numero=num,
-            cupo=default_cupo,
+        # Crear comision nueva al vuelo (deja los pesos de la materia
+        # sumando 1: H1 de la auditoría de comisiones).
+        from src.services.comision_service import agregar_comision_a_plan
+        new_com = agregar_comision_a_plan(
+            session, plan_id, materia_codigo,
+            numero=num, cupo=default_cupo, commit=False,
         )
-        session.add(new_com)
-        session.flush()
         com_by_num[num] = new_com
         com_by_id[new_com.id] = new_com
         return new_com

@@ -40,11 +40,10 @@ Antes de entrar al planteo, fijamos los términos técnicos que aparecen a lo la
 
 Una vez cerrada la grilla horaria de un cuatrimestre —es decir, definidos los `HorarioDB` que se van a dictar y a qué comisión pertenecen—, queda un problema combinatorio: **a qué aula va cada uno de esos horarios semanales**. Lo modelamos como un programa lineal entero y lo resolvemos con CBC accedido desde Python a través de la biblioteca PuLP.
 
-El programa lineal decide tres cosas simultáneamente:
+El programa lineal decide dos cosas simultáneamente:
 
 1. **El aula de cada horario presencial** (variables `x[h, a] ∈ {0, 1}`, una por cada par horario-aula compatible).
 2. **El tipo de cada horario** cuando el cronograma no lo predetermina (variables `t[h] ∈ {0, 1}`: 1 = laboratorio, 0 = teoría).
-3. **Cómo se reparten los inscriptos esperados entre las comisiones de un mismo dictado**, opcionalmente (variables `α[k] ∈ [0, 1]` sólo activas si el usuario tilda "redistribuir pesos entre comisiones").
 
 El **objetivo** es lineal y asimétrico: minimizar la sobre-ocupación con peso `λ_over` (default 10), la sub-ocupación con peso `λ_under` (default 1) y la asignación a una sede alternativa —cuando el grupo corre en modo BLANDO— con peso `λ_sede_pref` (default 5). Todos los pesos son configurables desde la UI.
 
@@ -137,7 +136,6 @@ Todos los conjuntos se computan una sola vez al inicio de la corrida, dentro de 
 | `modo(g) ∈ {DURO, BLANDO}` | Modo con el que se corre el grupo `g` en esta corrida. Se elige en el panel del asignador. | `LPConfig.modos_por_grupo` (default DURO). |
 | `Sim` | Conjunto de **grupos de simultaneidad maximales**: subconjuntos `S ⊆ H \ H_∅` tales que existe un instante de la semana en el que todos los horarios de `S` están activos y no puede agregarse ningún horario más manteniendo esa propiedad. | Computado por `compute_simultaneidad_groups` sobre la grilla semanal. |
 | `P_R11` | Conjunto de pares `(h1, h2)` de horarios contiguos el mismo día con gap menor a `margen_min_intersede_minutos`. Incluye pares de la misma comisión (traslado del docente) y pares de distintas materias del mismo grupo curricular `(carrera, año, cuatri)` (traslado del alumno). | Computado por `compute_pares_intersede_riesgo`. |
-| `K` | Conjunto de dictados que agrupan más de una comisión (con `α` activo). | Derivado de `ComisionDB.dictado_id`. |
 
 ### 3.2 Parámetros
 
@@ -147,7 +145,7 @@ Todos los conjuntos se computan una sola vez al inicio de la corrida, dentro de 
 | `cap(a)` | Capacidad del aula `a`. | `AulaDB.capacidad`. |
 | `tipo(h) ∈ {teorica, laboratorio, ⊥}` | Tipo declarado del horario `h`. `⊥` significa que el cronograma no lo predeterminó y el modelo lo decide vía R5. | `HorarioDB.tipo_clase`. |
 | `tipo(a) ∈ {teorica, anfiteatro, laboratorio}` | Tipo del aula. | `AulaDB.tipo`. |
-| `insc(h)` | Inscriptos esperados en `h`. Se propaga desde el forecast de la comisión (con o sin `α[k]`). | `get_inscriptos_esperados_por_comision`. |
+| `insc(h)` | Inscriptos esperados en `h`. Pronóstico de la materia × peso (`coef_asignacion`) de la comisión: por defecto reparto uniforme, o el que puso el usuario. | `get_inscriptos_esperados_por_comision`. |
 | `hteo(m)` | Horas semanales de teoría declaradas por la materia `m`. | `MateriaDB.horas_teoria`. |
 | `hlab(m)` | Horas semanales de laboratorio declaradas por la materia `m`. | `MateriaDB.horas_laboratorio`. |
 | `sedes_adm(h) ⊆ S` | Conjunto efectivo de sedes admisibles para el horario `h`, resuelto por `grupo(materia(h))` y `modo(grupo)`. **En modo DURO**: `S_D(g)` si no está vacío, todas las sedes si lo está (*fallback* permisivo). **En modo BLANDO**: todas las sedes son admisibles (sin filtro por R8; el sesgo hacia la preferida vive en R10). | Ver §5.2. |
@@ -163,7 +161,6 @@ Todos los conjuntos se computan una sola vez al inicio de la corrida, dentro de 
 | `forzar_misma_sede_por_comision ∈ {False, True}` | Toggle que activa R12 (todos los horarios de una comisión en la misma sede). | `LPConfig.forzar_misma_sede_por_comision`. |
 | `strict_r5 ∈ {False, True}` | Modo de R4. Con `True` (default) valida horas de teoría y de laboratorio y admite virtuales al modelo con marca `no_ocupa_aula`. Con `False` (legacy) sólo valida laboratorio y filtra virtuales. | `LPConfig.strict_r5`. |
 | `respetar_ediciones_manuales ∈ {False, True}` | Si `True`, los pins manuales se aplican como restricciones duras R9. Default `True`. | `LPConfig.respetar_ediciones_manuales`. |
-| `activar_alpha ∈ {False, True}` | Si `True`, se agregan las variables `α[k]` que redistribuyen inscriptos entre comisiones del mismo dictado. Default `False`. | `LPConfig.activar_alpha`. |
 
 ### 3.3 Variables de decisión
 
@@ -174,12 +171,11 @@ Todos los conjuntos se computan una sola vez al inicio de la corrida, dentro de 
 | `y[c, s]` | `{0, 1}`, para cada `c ∈ C` con más de un horario y `s ∈ S`, sólo si `forzar_misma_sede_por_comision=True` | Toma valor 1 si la comisión `c` cae en la sede `s`. Se usa para R12. |
 | `over[h]` | `ℝ_{≥0}`, para cada `h ∈ H \ H_∅` | Sobre-ocupación del horario `h`: unidades de inscriptos que exceden `cap(aula(h)) · (1 + tol_over)`. |
 | `under[h]` | `ℝ_{≥0}`, para cada `h ∈ H \ H_∅` | Sub-ocupación del horario `h`: unidades de asientos vacíos respecto al umbral `cap(aula(h)) · (1 − tol_under)`. |
-| `α[k]` | `ℝ ∈ [0, 1]`, para cada `k ∈ K` con `activar_alpha=True` | Fracción de inscriptos del dictado que va a la comisión `k`. |
 
 ### 3.4 Función objetivo
 
 $$
-\min_{x, t, y, over, under, \alpha} \quad
+\min_{x, t, y, over, under} \quad
 \lambda_{\text{over}} \sum_{h \in H \setminus H_\emptyset} \text{over}[h]
 \;+\;
 \lambda_{\text{under}} \sum_{h \in H \setminus H_\emptyset} \text{under}[h]
@@ -200,7 +196,6 @@ El término de preferencia de sede sólo tiene efecto cuando el grupo del horari
 - **Asignación de aulas**: `x_assignments[h] = a` para cada `h ∈ H \ H_∅` (excluye virtuales).
 - **Resolución de tipo**: `tipo_resuelto[h] = teorica | laboratorio` para cada `h ∈ H` con `tipo(h) = ⊥`.
 - **Diagnóstico de sobre/sub-ocupación**: `over[h]`, `under[h]` para cada horario asignado.
-- **Redistribución de coeficientes** (opcional): `α[k]` para cada `k ∈ K`.
 - **Status**: `optimal`, `infeasible`, `timeout` o `error`. En caso de `infeasible`, se dispara el diagnóstico por relajación selectiva descripto en §8.
 
 ## 4. Restricciones
@@ -312,21 +307,6 @@ $$
 Como el objetivo minimiza `over` y `under`, en la solución óptima ambas quedan al valor exacto del exceso o del hueco, según corresponda.
 
 **Implementación.** `build_model:1000`.
-
-### R7 — Redistribución de coeficientes (opcional, off por default)
-
-**Motivación.** Cuando un dictado tiene varias comisiones, la matrícula esperada puede distribuirse desigualmente. El toggle `activar_alpha` permite al asignador redistribuir esos pesos si eso mejora la sobre/sub-ocupación agregada. Con `α` desactivado, cada comisión conserva su `coef_asignacion` original.
-
-**Formulación con `activar_alpha = True`.** Para cada dictado `k` con `|comisiones(k)| > 1`:
-
-$$
-\sum_{c \in \text{comisiones}(k)} \alpha[c] = 1 \qquad
-\text{insc}[h] = \text{total\_esp}(\text{materia}(k)) \cdot \alpha[\text{comisión}(h)] \quad \forall h \in H(c)
-$$
-
-Con `activar_alpha = False`, `insc[h]` es constante y `α` no aparece.
-
-**Implementación.** `build_model:1050`.
 
 ### R8 — Sedes admisibles por horario (vía grupo de materias)
 
@@ -654,7 +634,7 @@ Cada ejecución del asignador se persiste como un registro `LPRunDB`. La UI pued
 Campos principales:
 
 - `plan_cursada_id`, `run_at`, `fecha_desde`.
-- Copia de parámetros de la config: `lambda_over`, `lambda_under`, `tol_over`, `tol_under`, `timeout_seconds`, `respetar_ediciones_manuales`, `activar_alpha`.
+- Copia de parámetros de la config: `lambda_over`, `lambda_under`, `tol_over`, `tol_under`, `timeout_seconds`, `respetar_ediciones_manuales`.
 - Resultado: `status`, `objective_value`, `n_horarios_total`, `n_horarios_asignados`, `n_horarios_reasignados`, `solver_seconds`, `error_message`.
 - `details_json`: dict serializado con la lista completa de horarios asignados, el diagnóstico estructural, el IIS (si corrió) y el veredicto humano.
 

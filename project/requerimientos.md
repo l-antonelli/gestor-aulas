@@ -90,7 +90,7 @@ cambia el estado de implementación, ajustar la matriz de cobertura.
 |---|---|---|---|
 | RF-LP-01 | Modelo LP completo R1–R6 (cobertura, asignación única, tipo compatible, no doble booking, partición teoría/lab, capacidad blanda). | ✅ | `1. Diseño/asignacion-aulas-LP.md` |
 | RF-LP-02 | Restricción opcional R7 (penalización por sobre-utilización ponderada por λ). | ✅ | `1. Diseño/asignacion-aulas-LP.md` |
-| RF-LP-03 | Toggle α: redistribución de coeficientes de comisión cuando hay desbalance. | ✅ | `1. Diseño/asignacion-aulas-LP.md` |
+| RF-LP-03 | *(retirado, 2026-12)* El asignador no redistribuye los pesos de las comisiones: valen los por defecto (reparto uniforme) o los que escribe el usuario. | — | `1. Diseño/asignacion-aulas-LP.md` |
 | RF-LP-04 | Re-ejecución incremental desde `fecha_desde`: clases anteriores quedan intactas. | ✅ | `2. Desarrollo/asignador_implementacion.md` |
 | RF-LP-09 | El LP asigna aulas al **patrón** (`HorarioDB.aula_id`), no directamente a clases. Esto separa "asignación del esquema semanal" (responsabilidad del LP) de "excepciones puntuales por fecha" (responsabilidad del usuario). | ✅ | `src/services/asignacion_aulas_service.py:apply_solution` |
 | RF-LP-10 | Edición del patrón post-LP vía `cambiar_aula_horario`: cambia `HorarioDB.aula_id`. La propagación al cache `ClaseDB` se mantiene por si en el futuro se re-habilita alguna vista por fecha, pero el usuario no la ve. | ✅ | `src/services/asignacion_aulas_service.py:cambiar_aula_horario` |

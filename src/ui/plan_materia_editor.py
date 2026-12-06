@@ -348,22 +348,15 @@ def _dialog_add_horario():
             with next(get_session()) as session:
                 _target_com_id = _com_options[new_com_lbl]
                 if _target_com_id is None:
-                    # Crear comision nueva
-                    _max_num = max(
-                        (c.numero for c in _coms), default=0,
+                    # Crear comision nueva (deja los pesos de la materia
+                    # sumando 1: H1 de la auditoría de comisiones).
+                    from src.services.comision_service import (
+                        agregar_comision_a_plan,
                     )
-                    _new_num = _max_num + 1
-                    _new_com = ComisionDB(
-                        id=str(_uuid.uuid4()),
-                        materia_codigo=_materia_codigo,
-                        plan_cursada_id=_plan_id,
-                        comision_key=f"{_materia_codigo}-{_new_num:03d}",
-                        nombre=f"Comision {_new_num}",
-                        numero=_new_num,
-                        cupo=_default_cupo,
+                    _new_com = agregar_comision_a_plan(
+                        session, _plan_id, _materia_codigo,
+                        cupo=_default_cupo, commit=False,
                     )
-                    session.add(_new_com)
-                    session.flush()
                     _target_com_id = _new_com.id
 
                 _new_h = HorarioDB(
@@ -1132,6 +1125,23 @@ def _render_bulk_horario_editor(
 # Header: coef + forecast
 # =============================================================================
 
+def _valor_sincronizado(state, key: str, valor_db: float) -> float:
+    """Valor que debe mostrar un campo con ``key`` cuyo dato vive en la base.
+
+    Tras agregar o cerrar una comisión los pesos se renormalizan en la base,
+    pero un campo con ``key`` conserva en el navegador el valor viejo (y lo
+    reescribe en el siguiente clic: desfase de D-032). Se asigna
+    ``state[key]`` **antes** de crear el widget cuando el valor de la base
+    cambió desde el último render; si no cambió, se respeta lo que el usuario
+    tipeó y todavía no guardó.
+    """
+    marca = f"{key}__db"
+    if state.get(marca) != valor_db or key not in state:
+        state[marca] = valor_db
+        state[key] = valor_db
+    return state[key]
+
+
 def _render_coef_y_forecast_header(
     plan: PlanificacionCursadaDB,
     ciclo: CicloDB | None,
@@ -1339,12 +1349,15 @@ def _render_comision_row(
                 key=f"{key_ns}_com_name_{com.id}",
             )
         with col_peso:
+            _peso_key = f"{key_ns}_com_coef_{com.id}"
             new_peso = st.number_input(
                 "Peso",
-                value=float(com.coef_asignacion),
+                value=_valor_sincronizado(
+                    st.session_state, _peso_key, float(com.coef_asignacion),
+                ),
                 min_value=0.0, max_value=1.0,
                 step=0.05, format="%.2f",
-                key=f"{key_ns}_com_coef_{com.id}",
+                key=_peso_key,
                 help=(
                     "Fracción del total esperado de la materia que se "
                     "asigna a esta comisión. La suma de pesos por "
@@ -1622,24 +1635,12 @@ def _render_add_comision_button(
         "➕ Agregar comision",
         key=f"{key_ns}_add_com_{materia_codigo}",
     ):
+        from src.services.comision_service import agregar_comision_a_plan
         with next(get_session()) as session:
-            max_num = max((c.numero for c in mat_coms), default=0)
-            new_numero = max_num + 1
-            mat_db = session.get(MateriaDB, materia_codigo)
-            cupo_default = (
-                mat_db.cupo if (mat_db and mat_db.cupo) else 30
+            # Deja los pesos de la materia sumando 1 (H1 de la auditoría).
+            new_com = agregar_comision_a_plan(
+                session, plan_id, materia_codigo,
             )
-
-            new_com = ComisionDB(
-                id=str(uuid.uuid4()),
-                materia_codigo=materia_codigo,
-                plan_cursada_id=plan_id,
-                comision_key=f"{materia_codigo}-{new_numero:03d}",
-                nombre=f"Comision {new_numero}",
-                numero=new_numero,
-                cupo=cupo_default,
-            )
-            session.add(new_com)
-            session.commit()
+            new_numero = new_com.numero
         st.success(f"Comision {new_numero} agregada")
         st.rerun()
