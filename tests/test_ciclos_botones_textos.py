@@ -151,6 +151,11 @@ def test_una_excepcion_sola_no_es_una_discrepancia(llamadas):
     assert not at.warning
 
 
+def test_la_leyenda_deliberada_concuerda_con_la_cantidad(llamadas):
+    assert "🔶 1 excepción (deliberada)" in _textos(_panel(0, 0, 1))
+    assert "🔶 2 excepciones (deliberadas)" in _textos(_panel(0, 0, 2))
+
+
 def test_con_faltantes_o_sobrantes_sigue_avisando_que_no_coincide(llamadas):
     assert "no coincide con el plan" in _textos(_panel(1, 0, 2))
     assert "no coincide con el plan" in _textos(_panel(0, 2, 1))
