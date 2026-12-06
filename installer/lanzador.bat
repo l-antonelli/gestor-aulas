@@ -46,6 +46,11 @@ echo Base de datos: %DB_FILE%
 echo Preparando el entorno (la primera vez tarda ~1 minuto)...
 echo.
 
+REM La app no depende del Python que tenga el usuario: uv usa siempre uno
+REM propio (lo baja la primera vez). Si el usuario desinstala su Python,
+REM la app sigue andando.
+set "UV_PYTHON_PREFERENCE=only-managed"
+
 "%UV_BIN%" sync --frozen
 if errorlevel 1 goto error
 
