@@ -1,0 +1,95 @@
+﻿; Instalador de Windows del Gestor de Aulas (Inno Setup).
+;
+; Envuelve el mismo bundle que el ZIP portable (dist/gestor-aulas/, armado por
+; scripts/build_portable_zip.sh) y lo instala POR USUARIO, sin pedir permisos
+; de administrador. La base de datos del usuario NO se instala acá: vive en
+; %LOCALAPPDATA%\GestorAulas\data y la crea installer/lanzador.bat la primera
+; vez, así reinstalar o actualizar la app nunca la pisa.
+;
+; No se compila a mano: usar scripts/build_installer.sh (pasa la versión).
+
+#ifndef AppVersion
+  #error Falta la versión: compilar con ISCC /DAppVersion=X.Y.Z (ver scripts/build_installer.sh)
+#endif
+
+#define StageDir "..\dist\gestor-aulas"
+
+[Setup]
+; El AppId NO se cambia nunca: es lo que hace que instalar una versión nueva
+; actualice la anterior en lugar de instalar una segunda copia.
+AppId={{68C94B17-E541-4CC1-812D-1F664D08CDEE}
+AppName=Gestor de Aulas
+AppVersion={#AppVersion}
+UninstallDisplayName=Gestor de Aulas
+DefaultDirName={localappdata}\Programs\GestorAulas
+DisableDirPage=yes
+DisableProgramGroupPage=yes
+PrivilegesRequired=lowest
+; uv.exe del bundle es x86_64 (en Windows ARM64 corre emulado).
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+CloseApplications=yes
+OutputDir=..\dist
+OutputBaseFilename=Instalar-GestorAulas-v{#AppVersion}
+Compression=lzma2
+SolidCompression=yes
+WizardStyle=modern
+
+[Languages]
+Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
+
+[Tasks]
+Name: "desktopicon"; Description: "Crear un acceso directo en el &Escritorio"; GroupDescription: "Accesos directos:"
+
+[Files]
+; Mismo contenido que el ZIP, sin lo que no sirve en Windows ni lo que
+; reemplaza el lanzador de este instalador. `.git` es un archivo (no un
+; directorio) si el staging se armó desde un worktree.
+Source: "{#StageDir}\*"; DestDir: "{app}"; Excludes: "\bin\uv-macos-*,\start.command,\start.bat,\LEEME.txt,\installer\*,\.git"; Flags: ignoreversion recursesubdirs createallsubdirs
+; El lanzador usa %~dp0 como raíz de la app: tiene que quedar en {app}.
+Source: "..\installer\lanzador.bat"; DestDir: "{app}"; Flags: ignoreversion
+
+[InstallDelete]
+; Antes de copiar, borra las carpetas de CÓDIGO de la versión anterior para que
+; una actualización no deje páginas ni módulos viejos. Nunca datos: ni data\
+; (base inicial), ni .venv (entorno de uv), ni la raíz de {app}. La base del
+; usuario vive afuera, en {localappdata}\GestorAulas.
+Type: filesandordirs; Name: "{app}\app"
+Type: filesandordirs; Name: "{app}\src"
+Type: filesandordirs; Name: "{app}\scripts"
+Type: filesandordirs; Name: "{app}\project"
+
+[Icons]
+Name: "{autoprograms}\Gestor de Aulas"; Filename: "{app}\lanzador.bat"; WorkingDir: "{app}"; Comment: "Sistema de Gestión de Aulas"
+Name: "{autodesktop}\Gestor de Aulas"; Filename: "{app}\lanzador.bat"; WorkingDir: "{app}"; Comment: "Sistema de Gestión de Aulas"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\lanzador.bat"; WorkingDir: "{app}"; Description: "Abrir Gestor de Aulas ahora"; Flags: postinstall nowait skipifsilent shellexec
+
+[UninstallDelete]
+; Incluye el entorno virtual (.venv) que crea uv en la primera corrida y no
+; figura en el registro de instalación. {app} es fija (DisableDirPage=yes) y
+; no contiene datos del usuario.
+Type: filesandordirs; Name: "{app}"
+
+[Code]
+// Al desinstalar se CONSERVA la base de datos salvo que el usuario elija
+// borrarla (botón por defecto: No). En una desinstalación silenciosa nunca se
+// borra.
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  DatosDir: String;
+begin
+  if CurUninstallStep = usPostUninstall then
+  begin
+    DatosDir := ExpandConstant('{localappdata}\GestorAulas');
+    if DirExists(DatosDir) and not UninstallSilent then
+    begin
+      if MsgBox('¿Querés borrar también la base de datos con tus cursadas, aulas y horarios?' + #13#10 + #13#10 +
+                'Si elegís "No", los datos quedan guardados en:' + #13#10 + DatosDir + #13#10 +
+                'y se vuelven a usar si instalás la aplicación de nuevo.',
+                mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+        DelTree(DatosDir, True, True, True);
+    end;
+  end;
+end;
