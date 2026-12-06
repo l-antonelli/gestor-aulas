@@ -469,20 +469,59 @@ def commit_import(
                 "configuración se pierde."
             )
 
+    # Revisión R1 (D-041): tras aplicar el archivo, una materia no puede tener
+    # dos comisiones con el mismo número. Si pasa (p. ej. una declara el código
+    # 2 y otra, sin código, recupera el 2 que tenía), se rechaza todo y no se
+    # cambia nada.
+    _verificar_numeros_unicos(session, schedule_id, preview)
+
     session.commit()
     return result
+
+
+def _verificar_numeros_unicos(
+    session: Session, schedule_id: str, preview: "ImportPreview",
+) -> None:
+    """Levanta ``ValueError`` (después de deshacer lo aplicado) si en alguna
+    materia del preview quedaron dos comisiones con el mismo número."""
+    materias = {mp.materia_codigo for mp in preview.materias}
+    if not materias:
+        return
+    session.flush()
+    por_numero: dict[tuple[str, int], list[str]] = {}
+    for c in session.exec(
+        select(ComisionDB)
+        .where(ComisionDB.schedule_id == schedule_id)
+        .where(ComisionDB.materia_codigo.in_(materias))  # type: ignore[attr-defined]
+    ).all():
+        por_numero.setdefault((c.materia_codigo, c.numero), []).append(c.nombre)
+    repetidos = {k: v for k, v in por_numero.items() if len(v) > 1}
+    if not repetidos:
+        return
+    session.rollback()
+    detalle = "; ".join(
+        f"materia {mat}: el código {num} quedaría en "
+        + " y ".join(f"'{n}'" for n in nombres)
+        for (mat, num), nombres in sorted(repetidos.items())
+    )
+    raise ValueError(
+        f"El archivo deja dos comisiones con el mismo código ({detalle}). "
+        "Declará `codigo_comision` en todas las filas de esa materia (o en "
+        "ninguna) y que cada código sea de una sola comisión. No se cambió nada."
+    )
 
 
 class _AtributosPrevios:
     """Atributos manuales (cupo, descripción, peso, carrera) de las comisiones
     que "reemplazar" acaba de borrar, para devolvérselos a las que se creen.
 
-    Se buscan **por código** (``numero``, la identidad que declara la cátedra)
-    y, si no hay coincidencia, **por nombre canónico** (``strip().lower()``;
-    es la única clave cuando el archivo no trae código). Cada configuración se
+    Se buscan primero **por nombre canónico** (``strip().lower()``; es la única
+    clave cuando el archivo no trae código) y, si no hay coincidencia, **por
+    código** (``numero``, lo que declara la cátedra). Cada configuración se
     entrega una sola vez. Hallazgo H2 de la auditoría de comisiones: antes
     sólo se buscaba por nombre y un Excel con sólo códigos, o una comisión
-    renombrada, perdían la configuración en silencio.
+    renombrada, perdían la configuración en silencio. El orden (nombre y
+    después código) es la decisión D-041 tras la revisión independiente.
     """
 
     def __init__(self, atributos: list[dict]):
@@ -491,17 +530,32 @@ class _AtributosPrevios:
     def __bool__(self) -> bool:
         return bool(self._pendientes)
 
-    def tomar(self, codigo: Optional[int], canon: str) -> Optional[dict]:
-        if codigo is not None:
-            for a in self._pendientes:
-                if a["numero"] == codigo:
-                    self._pendientes.remove(a)
-                    return a
+    def tomar_por_nombre(self, canon: str) -> Optional[dict]:
         for a in self._pendientes:
             if a["canon"] == canon:
                 self._pendientes.remove(a)
                 return a
         return None
+
+    def tomar_por_codigo(self, codigo: int) -> Optional[dict]:
+        for a in self._pendientes:
+            if a["numero"] == codigo:
+                self._pendientes.remove(a)
+                return a
+        return None
+
+    def asignar(self, comisiones_nuevas) -> dict[int, Optional[dict]]:
+        """Empareja las comisiones del archivo con las viejas (D-041): primero
+        TODAS por nombre y, con las que quedaron sin pareja, por código. Cada
+        comisión vieja se entrega una sola vez. Devuelve ``{posición en el
+        archivo: atributos o None}``."""
+        pares: dict[int, Optional[dict]] = {}
+        for i, c in enumerate(comisiones_nuevas):
+            pares[i] = self.tomar_por_nombre(c.nombre_canonico)
+        for i, c in enumerate(comisiones_nuevas):
+            if pares[i] is None and c.codigo is not None:
+                pares[i] = self.tomar_por_codigo(c.codigo)
+        return pares
 
     def sin_entregar_con_configuracion(self) -> list[dict]:
         """Las que quedaron sin comisión del archivo y tenían algo configurado
@@ -518,7 +572,7 @@ def _borrar_entries_y_comisiones_de_materia(
     Devuelve una instantánea de las comisiones borradas (``cupo``,
     ``descripcion``, ``coef_asignacion``, ``carrera_asignada``, ``numero``)
     para que el caller pueda restituirlos en las comisiones que cree
-    después: por código y, si no coincide, por nombre (``_AtributosPrevios``).
+    después: por nombre y, si no coincide, por código (``_AtributosPrevios``).
 
     Fix auditoría H1 (2026-09-23): antes el modo "reemplazar" borraba
     la ``ComisionDB`` y la recreaba desde cero con los defaults del
@@ -603,7 +657,8 @@ def _agregar_comisiones_nuevas(
         c.numero: (c.nombre or "") for c in coms_actuales
     }
 
-    for com_new in mp.comisiones_nuevas:
+    pares_previos = attrs_previos.asignar(mp.comisiones_nuevas)
+    for idx_new, com_new in enumerate(mp.comisiones_nuevas):
         canon = com_new.nombre_canonico
         if canon in nombres_actuales_canon:
             result.errors.append(
@@ -625,7 +680,7 @@ def _agregar_comisiones_nuevas(
             )
             continue
 
-        _prev = attrs_previos.tomar(com_new.codigo, canon)
+        _prev = pares_previos[idx_new]
         # Número: el código declarado en el archivo manda; sino el
         # número previo restituido por "reemplazar"; sino autoderivar.
         _numero = com_new.codigo

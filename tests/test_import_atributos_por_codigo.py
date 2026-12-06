@@ -136,15 +136,16 @@ class TestAtributosPorCodigo:
         assert (coms[1].cupo, coms[1].carrera_asignada) == (70, "IE")
         assert coms[1].coef_asignacion == pytest.approx(0.7)
 
-    def test_intercambiar_codigos_hace_que_la_configuracion_siga_al_codigo(
+    def test_intercambiar_codigos_manteniendo_nombres_la_configuracion_sigue_al_nombre(
         self, session, sched, dos_con_atributos,
     ):
+        # D-041: se empareja primero por NOMBRE y después por código
         coms, _ = _reimportar(session, sched, [
             _fila(codigo=2, nombre="Mañana"),
             _fila(codigo=1, nombre="Tarde", dia="Martes"),
         ])
-        assert (coms[1].nombre, coms[1].cupo) == ("Tarde", 70)
-        assert (coms[2].nombre, coms[2].cupo) == ("Mañana", 71)
+        assert (coms[2].nombre, coms[2].cupo) == ("Mañana", 70)
+        assert (coms[1].nombre, coms[1].cupo) == ("Tarde", 71)
 
     def test_si_el_codigo_cambia_pero_el_nombre_coincide_se_usa_el_nombre(
         self, session, sched, dos_con_atributos,
@@ -169,15 +170,16 @@ class TestAtributosPorCodigo:
     def test_una_configuracion_no_se_usa_dos_veces(
         self, session, sched, dos_con_atributos,
     ):
-        # el código 1 se queda con la configuración de la 1; la comisión 3,
-        # que se llama como la 1 vieja ("Mañana"), no puede quedarse con la misma
+        # La comisión 3 se llama como la 1 vieja ("Mañana"): por nombre se
+        # queda con su configuración; la que declara el código 1 con otro
+        # nombre ya no la encuentra (se usó una vez) y arranca por defecto.
         coms, _ = _reimportar(session, sched, [
             _fila(codigo=1, nombre="Otra"),
             _fila(codigo=3, nombre="Mañana", dia="Jueves"),
             _fila(codigo=2, nombre="Tarde", dia="Martes"),
         ])
-        assert coms[1].cupo == 70
-        assert coms[3].cupo == 30 and coms[3].carrera_asignada is None
+        assert coms[3].cupo == 70 and coms[3].carrera_asignada == "IE"
+        assert coms[1].cupo == 30 and coms[1].carrera_asignada is None
 
     def test_sin_codigo_sigue_identificando_por_nombre(
         self, session, sched, dos_con_atributos,
@@ -217,3 +219,57 @@ class TestAvisoCuandoSePierdeConfiguracion:
             _fila(codigo=1), _fila(codigo=2, dia="Martes"),
         ])
         assert not [w for w in prev.warnings if "configuración" in w]
+
+
+class TestRechazaCodigosRepetidosTrasReimportar:
+    """Revisión R1 (D-041): si tras reimportar dos comisiones de una materia
+    quedarían con el mismo número, se rechaza el archivo con un mensaje claro
+    y no se cambia nada. Caso del revisor: "Tarde" declara el código 2 y
+    "Noche", sin código, recuperaría el 2 que tenía."""
+
+    @pytest.fixture
+    def con_noche(self, session, sched):
+        _comision(session, sched, 1, "Mañana", cupo=70, coef=0.5)
+        _comision(session, sched, 2, "Noche", cupo=71, coef=0.5, dia="Martes")
+
+    def _filas_conflictivas(self):
+        return [
+            _fila(codigo=1, nombre="Mañana"),
+            _fila(codigo=2, nombre="Tarde", dia="Miércoles"),
+            _fila(nombre="Noche", dia="Martes"),          # sin código
+        ]
+
+    def test_rechaza_el_archivo_con_un_mensaje_claro(self, session, sched, con_noche):
+        with pytest.raises(ValueError) as exc:
+            crear_shadow_import(session, sched.id, _excel(self._filas_conflictivas()))
+        msg = str(exc.value)
+        assert MAT in msg and "código 2" in msg
+        assert "Tarde" in msg and "Noche" in msg
+        assert "codigo_comision" in msg
+
+    def test_no_cambia_nada_ni_deja_una_vista_previa_a_medias(
+        self, session, sched, con_noche,
+    ):
+        with pytest.raises(ValueError):
+            crear_shadow_import(session, sched.id, _excel(self._filas_conflictivas()))
+        session.expire_all()
+        scheds = session.exec(select(ScheduleDB)).all()
+        assert [s.id for s in scheds] == [sched.id]
+        coms = session.exec(
+            select(ComisionDB).where(ComisionDB.schedule_id == sched.id)
+            .order_by(ComisionDB.numero)  # type: ignore[arg-type]
+        ).all()
+        assert [(c.numero, c.nombre, c.cupo) for c in coms] == [
+            (1, "Mañana", 70), (2, "Noche", 71),
+        ]
+
+    def test_si_el_archivo_declara_el_codigo_de_todas_no_hay_conflicto(
+        self, session, sched, con_noche,
+    ):
+        coms, _ = _reimportar(session, sched, [
+            _fila(codigo=1, nombre="Mañana"),
+            _fila(codigo=2, nombre="Tarde", dia="Miércoles"),
+            _fila(codigo=3, nombre="Noche", dia="Martes"),
+        ])
+        assert coms[3].nombre == "Noche" and coms[3].cupo == 71
+        assert coms[2].nombre == "Tarde"
