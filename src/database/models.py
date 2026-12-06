@@ -230,11 +230,10 @@ class ComisionDB(SQLModel, table=True):
     - Comisión de **plan** (``plan_cursada_id`` seteado): entidad viva
       del plan de cursada. Los ``HorarioDB`` del plan apuntan aca.
 
-    El campo ``carrera_asignada`` sobrescribe la restriccion de sede del
-    LP (ver RF-LP-15): comisiones orientadas a una carrera puntual (ej.
+    El campo ``carrera_asignada`` es sólo una **etiqueta visual** (ej.
     una comisión de una materia común organizada para alumnos de
-    Electrónica) fuerzan al LP a asignar aulas de las sedes de esa
-    carrera en vez de la sede default de comunes.
+    Electrónica): no interviene en la asignación de aulas. Las sedes
+    admisibles las define el grupo de la materia (``GrupoMateriaDB``).
     """
     __tablename__ = "comisiones"
 
@@ -258,8 +257,9 @@ class ComisionDB(SQLModel, table=True):
     # deberia ser ~1.0 (validacion en service layer, no constraint de DB).
     # Default 1.0 para que sea consistente cuando hay una sola comision.
     coef_asignacion: float = Field(default=1.0, ge=0, le=1)
-    # Override de la carrera que define la sede admisible del LP (R8).
-    # Ver RF-LP-15. None (default) = sin override.
+    # Etiqueta visual: carrera para la que se organizó la comisión. No
+    # interviene en la asignación de aulas (la sede la define el grupo de
+    # la materia). None (default) = sin etiqueta.
     carrera_asignada: Optional[str] = Field(
         default=None, foreign_key="carreras.codigo", index=True,
     )
@@ -948,9 +948,8 @@ class LPRunDB(SQLModel, table=True):
     default muestra la mas reciente (`get_latest_run`). Las anteriores se
     conservan para auditoria y comparacion entre corridas.
 
-    El detalle por horario (gap, aula asignada, t[h] resuelto, alpha[k] si
-    aplica) se guarda serializado en `details_json` para reconstruccion sin
-    recomputar.
+    El detalle por horario (gap, aula asignada, t[h] resuelto) se guarda
+    serializado en `details_json` para reconstruccion sin recomputar.
     """
     __tablename__ = "lp_runs"
 
@@ -968,7 +967,10 @@ class LPRunDB(SQLModel, table=True):
     lambda_under: float = Field(default=1.0, ge=0)
     tol_over: float = Field(default=0.0, ge=0)
     tol_under: float = Field(default=0.20, ge=0)
-    activar_alpha: bool = Field(default=False)
+    # Columna heredada, no se usa: antes guardaba la opción "redistribuir
+    # pesos" del asignador, que se quitó. Siempre False. Se conserva porque en
+    # las bases existentes es NOT NULL sin valor por defecto (D-040).
+    activar_alpha: bool = Field(default=False)  # heredada, no se usa (D-040)
     respetar_ediciones_manuales: bool = Field(default=True)
     timeout_seconds: int = Field(default=300, ge=1)
 
@@ -997,8 +999,7 @@ class LPRunDB(SQLModel, table=True):
     #      "insc": float, "cap": int, "delta": float,
     #      "over": float, "under": float, "estado": "ok"|"sobre"|"sub"},
     #     ...
-    #   ],
-    #   "alpha": {comision_id: float}    # solo si activar_alpha=True
+    #   ]
     # }
     details_json: str = Field(default="{}")
 

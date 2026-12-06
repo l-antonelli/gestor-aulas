@@ -24,6 +24,31 @@ from src.database.models import CicloDB, PlanificacionCursadaDB
 
 CICLO_KEY = "planes_ciclo_activo"
 PLAN_KEY = "planes_plan_activo"
+_PENDIENTE_KEY = "_planes_activo_pendiente"
+
+
+def pedir_plan_activo(
+    plan_id: Optional[str], ciclo_id: Optional[str] = None,
+) -> None:
+    """Pide cambiar el plan activo (y opcionalmente el ciclo) desde el cuerpo
+    de la página.
+
+    Streamlit no deja asignar ``session_state[PLAN_KEY]`` (ni ``CICLO_KEY``)
+    una vez dibujado el selector del sidebar en esa corrida: levanta
+    ``StreamlitAPIException``. Por eso el cuerpo de la página sólo deja el
+    pedido y hace ``st.rerun()``; ``render_ciclo_plan_sidebar`` lo aplica al
+    principio de la corrida siguiente, antes de crear los selectores.
+    """
+    st.session_state[_PENDIENTE_KEY] = {"plan": plan_id, "ciclo": ciclo_id}
+
+
+def _aplicar_pedido_pendiente() -> None:
+    pedido = st.session_state.pop(_PENDIENTE_KEY, None)
+    if pedido is None:
+        return
+    if pedido.get("ciclo") is not None:
+        st.session_state[CICLO_KEY] = pedido["ciclo"]
+    st.session_state[PLAN_KEY] = pedido["plan"]
 
 
 def _fmt_ciclo(ciclo: CicloDB) -> str:
@@ -46,6 +71,7 @@ def render_ciclo_plan_sidebar(
     """Renderiza los selectores en el sidebar y devuelve
     ``(ciclo_id, plan_id)``. Ambos pueden ser ``None`` si el
     usuario no eligió."""
+    _aplicar_pedido_pendiente()   # antes de crear los selectores
     ciclos = list(session.exec(
         select(CicloDB).order_by(CicloDB.anio, CicloDB.numero)  # type: ignore[arg-type]
     ).all())
@@ -75,10 +101,7 @@ def render_ciclo_plan_sidebar(
                 "— Seleccionar ciclo —" if cid is None
                 else _fmt_ciclo(ciclo_map[cid])
             ),
-            index=(
-                ([None] + ciclo_ids).index(_current)
-                if _current in ciclo_ids else 0
-            ),
+            index=0,   # el valor actual vive en la key (ver pedir_plan_activo)
             key=CICLO_KEY,
             help=(
                 "Elegí un ciclo para trabajar con sus planes. El "
@@ -118,10 +141,7 @@ def render_ciclo_plan_sidebar(
                 "— Seleccionar plan —" if pid is None
                 else plan_map[pid].nombre
             ),
-            index=(
-                ([None] + plan_ids).index(_current_plan)
-                if _current_plan in plan_ids else 0
-            ),
+            index=0,   # el valor actual vive en la key (ver pedir_plan_activo)
             key=PLAN_KEY,
             help=(
                 "Elegí un plan para acceder a Detalle, Grilla Horaria "

@@ -6,7 +6,6 @@ Implementa la Fase 1 del plan: backend mínimo del LP con R1 (asignación
 
 NO incluye todavía:
 - t[h] / R4 / R5 (lab/teoría split): se agregan en Fase 5.
-- α[k] / R7 (toggle redistribución de pesos): se agrega en Fase 8.
 - apply_solution / persistencia (LPRunDB): se agrega en Fase 2.
 
 Funciones públicas:
@@ -79,7 +78,8 @@ class LPConfig:
     # entre dos aulas compatibles con capacidad similar, el LP prefiere
     # la que está en la sede preferida de la materia (regla
     # `sede_preferida_para_horario`: sede del lab compatible primero,
-    # sede de la carrera si no). Los defaults están calibrados así:
+    # sede preferida del grupo de la materia si no). Los defaults están
+    # calibrados así:
     #   λ_over  = 10.0  → sobrecupo domina.
     #   λ_pref  =  5.0  → sede alternativa es más costosa que
     #                     desperdiciar hasta 5 asientos, pero menos que
@@ -124,7 +124,6 @@ class LPConfig:
     # queda como "flotante" implícito). El default es True porque es
     # la semántica que corresponde al problema de negocio.
     strict_r5: bool = True
-    activar_alpha: bool = False  # Fase 8 (no implementado todavía)
     timeout_seconds: int = 300
     # Política de re-run respecto a clases con aula_asignada_manualmente=True.
     # True (default): el LP no toca esas clases.
@@ -157,13 +156,6 @@ class LPInputs:
     # Horas de teoría / laboratorio por materia (para R4).
     hteo: dict[str, float] = field(default_factory=dict)
     hlab: dict[str, float] = field(default_factory=dict)
-    # Total esperado de inscriptos por materia (para R7 cuando alpha está
-    # activo: insc[h] se reemplaza por total_esp[m] * alpha[k]).
-    total_esp: dict[str, float] = field(default_factory=dict)
-    # Comisiones del plan: comision_id -> dictado_id (para agrupar α
-    # por dictado en R7) y comision_id -> coef actual (para diff).
-    dictado_de_comision: dict[str, Optional[str]] = field(default_factory=dict)
-    coef_actual: dict[str, float] = field(default_factory=dict)
     # Pins manuales: horario_id -> aula_id que el LP debe fijar como
     # ``x[h, a] == 1``. Se puebla desde ``HorarioDB.aula_id`` sólo si
     # ``HorarioDB.aula_asignada_manualmente=True`` **y**
@@ -171,10 +163,10 @@ class LPInputs:
     # queda vacío y el LP resuelve libre.
     aulas_fijas: dict[str, str] = field(default_factory=dict)
     # Sede preferida por horario (R10, Fase 3). Se resuelve via
-    # `sede_preferida_para_horario` respetando el override de carrera
-    # asignada por comisión. Puede quedar ``None`` para horarios sin
-    # sede preferida (materias comunes sin default para comunes) — el
-    # término blando del objetivo no se aplica a esos.
+    # `sede_preferida_para_horario` a partir del grupo de la materia.
+    # Puede quedar ``None`` para horarios sin sede preferida (materias
+    # sin lab ni restricción de sede) — el término blando del objetivo
+    # no se aplica a esos.
     sede_preferida_por_horario: dict[str, str | None] = field(
         default_factory=dict,
     )
@@ -256,14 +248,6 @@ def build_inputs(
         select(ComisionDB).where(ComisionDB.plan_cursada_id == plan_id)
     ).all())
     comision_ids = {c.id for c in comisiones}
-    # Mapeos para R7: cada comisión a su dictado y a su coef actual.
-    dictado_de_comision: dict[str, Optional[str]] = {
-        c.id: c.dictado_id for c in comisiones
-    }
-    coef_actual: dict[str, float] = {
-        c.id: float(c.coef_asignacion) for c in comisiones
-    }
-
     # Dictados del ciclo: leemos el flag `virtual` de cada dictado
     # (Optional[bool]) para poder resolver la virtualidad efectiva de
     # cada horario via `resolve_virtual` (regla "nivel mas especifico
@@ -297,20 +281,6 @@ def build_inputs(
     materia_de_horario: dict[str, str] = {}
     comision_de_horario: dict[str, str] = {}
     dur: dict[str, float] = {}
-    # Override de carrera para la restriccion de sede (R8). Se llena
-    # solo con horarios cuya comisión tiene `carrera_asignada != None`.
-    # Se usa mas abajo para decidir sedes admisibles por horario en vez
-    # de por materia. Ver RF-LP-15.
-    #
-    # El override vive a nivel COMISIÓN (no a nivel horario individual)
-    # porque semanticamente "la comisión está organizada para una
-    # carrera puntual" — todos los horarios de la comisión heredan la
-    # restricción de sede correspondiente.
-    carrera_asignada_por_comision: dict[str, str | None] = {
-        c.id: c.carrera_asignada for c in comisiones
-    }
-    carrera_asignada_de_horario: dict[str, str] = {}
-
     # Pins manuales: horario_id -> aula_id fijada por el usuario.
     # Se pueblan sólo si el toggle está activo y el horario tiene el
     # flag + un aula concreta. Los pins que apuntan a un aula que ya
@@ -341,9 +311,6 @@ def build_inputs(
             # strict_r5=True: los virtuales entran al modelo pero
             # marcados como "no toman aula". Contribuyen a R4.
             no_ocupa_aula_ids.add(h.id)
-        _car = carrera_asignada_por_comision.get(h.comision_id)
-        if _car:
-            carrera_asignada_de_horario[h.id] = _car
         # Red de seguridad: si el horario tiene tipo_clase=None pero la
         # materia declara una sola modalidad (hteo>0 y hlab=0, o
         # viceversa), inferimos el tipo en memoria. No persistimos: si
@@ -400,25 +367,6 @@ def build_inputs(
                 f"asumiendo 0 esperados"
             )
             insc[h.id] = 0.0
-
-    # total_esp por materia (para R7 con α activo). Reusa la misma
-    # lógica de get_inscriptos_esperados_por_comision pero antes del
-    # producto por coef.
-    from src.database.models import CicloDB
-    from src.services.forecast_service import get_forecast_for_materia
-    plan_obj = session.get(PlanificacionCursadaDB, plan_id)
-    ciclo_obj = session.get(CicloDB, plan_obj.ciclo_id) if plan_obj and plan_obj.ciclo_id else None
-    total_esp: dict[str, float] = {}
-    if ciclo_obj is not None:
-        cuatri_lbl = f"{ciclo_obj.numero}C"
-        materias_unicas = sorted({h.materia_codigo for h in horarios})
-        for mc in materias_unicas:
-            f_anual = get_forecast_for_materia(session, plan_id, mc, "Anual")
-            f_cuatri = get_forecast_for_materia(session, plan_id, mc, cuatri_lbl)
-            if f_anual is not None:
-                total_esp[mc] = float(f_anual.valor)
-            elif f_cuatri is not None:
-                total_esp[mc] = float(f_cuatri.valor)
 
     # Compatibilidad pre-computada (R2 sin sede).
     compat: dict[tuple[str, str], bool] = {}
@@ -561,9 +509,6 @@ def build_inputs(
         materia_lab_map=materia_lab_map,
         hteo=hteo,
         hlab=hlab,
-        total_esp=total_esp,
-        dictado_de_comision=dictado_de_comision,
-        coef_actual=coef_actual,
         aulas_fijas=aulas_fijas,
         sede_preferida_por_horario=sede_preferida_por_horario,
         aula_sede_id=aula_sede_id,
@@ -633,11 +578,11 @@ class LPSolution:
     tipo_resuelto: dict[str, str]
     over: dict[str, float]   # horario_id -> over[h]
     under: dict[str, float]  # horario_id -> under[h]
-    # comision_id -> α* propuesto (sólo si activar_alpha=True). Vacío
-    # cuando el toggle estaba apagado.
-    alpha_resuelto: dict[str, float] = field(default_factory=dict)
     solver_seconds: float = 0.0
     error_message: str = ""
+    # False cuando el solver cortó por tiempo con una solución entera: es
+    # factible y se aplica, pero CBC no llegó a probar que sea la óptima.
+    proved_optimal: bool = True
 
 
 def build_model(
@@ -652,7 +597,7 @@ def build_model(
 
     Args:
         inputs: conjuntos y parámetros precomputados.
-        config: configuración del LP (lambdas, tolerancias, alpha).
+        config: configuración del LP (lambdas, tolerancias).
         relax: conjunto opcional de IDs de restricciones a OMITIR del
             modelo. Valores soportados: ``"R3"``, ``"R4"``, ``"R5"``.
             Útil para diagnóstico IIS por relajación selectiva: cuando
@@ -694,37 +639,6 @@ def build_model(
             t_const[h.id] = 1
         else:
             t[h.id] = pulp.LpVariable(f"t_{h.id}", cat=pulp.LpBinary)
-
-    # Variables α[k]: una por comisión, sólo cuando el toggle está
-    # activo. R7: Σ α[k] = 1 por dictado. Si toggle OFF, alpha queda
-    # vacío y se usa coef_asignacion de la base como constante en R6.
-    alpha: dict[str, pulp.LpVariable] = {}
-    if config.activar_alpha:
-        comision_ids_unicos = {
-            inputs.comision_de_horario[h.id] for h in inputs.horarios
-        }
-        for cid in comision_ids_unicos:
-            alpha[cid] = pulp.LpVariable(
-                f"a_{cid}", lowBound=0, upBound=1, cat=pulp.LpContinuous,
-            )
-        # R7: Σ α por dictado = 1.
-        por_dictado: dict[str, list[str]] = {}
-        for cid in comision_ids_unicos:
-            did = inputs.dictado_de_comision.get(cid)
-            if did is None:
-                # Comisión sin dictado: forzamos α=1 (peso completo de
-                # su materia, no hay con quién compartir).
-                continue
-            por_dictado.setdefault(did, []).append(cid)
-        for did, cids in por_dictado.items():
-            prob += (
-                pulp.lpSum(alpha[c] for c in cids) == 1,
-                f"R7_{did}",
-            )
-        # Comisiones sin dictado: α=1 forzado.
-        for cid in comision_ids_unicos:
-            if inputs.dictado_de_comision.get(cid) is None:
-                prob += alpha[cid] == 1, f"R7_solo_{cid}"
 
     # Variables over[h], under[h].
     over_vars: dict[str, pulp.LpVariable] = {}
@@ -906,22 +820,17 @@ def build_model(
                 # No hay labs compatibles: t[h] DEBE ser 0.
                 prob += t[h.id] == 0, f"R6lab_forzado_{h.id}"
 
-    # R6: linealización del penalty de capacidad.
-    # Cuando α está activo, insc[h] no es una constante sino la
-    # expresión lineal `total_esp[materia(h)] · α[comision(h)]`.
+    # R6: linealización del penalty de capacidad. La demanda de cada horario,
+    # insc[h], es una constante: pronóstico de la materia × peso de su
+    # comisión (el de la base: por defecto reparto uniforme, o el que puso el
+    # usuario). El asignador no modifica los pesos.
     # Horarios `no_ocupa_aula` no tienen R6: no consumen capacidad.
     cap_por_aula = {a.id: a.capacidad for a in inputs.aulas}
     for h in inputs.horarios:
         if h.id in inputs.no_ocupa_aula_ids:
             continue
         compat_aulas = aulas_por_horario.get(h.id, [])
-        if config.activar_alpha:
-            cid = inputs.comision_de_horario[h.id]
-            mat = inputs.materia_de_horario[h.id]
-            total_m = inputs.total_esp.get(mat, 0.0)
-            insc_expr = total_m * alpha[cid]
-        else:
-            insc_expr = inputs.insc[h.id]
+        insc_expr = inputs.insc[h.id]
         # over[h] >= insc - sum(x[h,a] * cap[a] * (1 + tol_over))
         prob += (
             over_vars[h.id]
@@ -1082,7 +991,7 @@ def build_model(
                     )
 
     return prob, {
-        "x": x, "t": t, "alpha": alpha,
+        "x": x, "t": t,
         "over": over_vars, "under": under_vars,
         "intersede_pares": intersede_pares,
         "y_sede_comision": y_vars,
@@ -1111,7 +1020,6 @@ def solve(
             tipo_resuelto={},
             over={},
             under={},
-            alpha_resuelto={},
             solver_seconds=_time_mod.time() - t0,
             error_message=f"Solver error: {exc}",
         )
@@ -1121,6 +1029,27 @@ def solve(
 
     # PuLP status codes: 1 = Optimal, 0 = Not Solved, -1 = Infeasible,
     # -2 = Unbounded, -3 = Undefined.
+    #
+    # Con corte por tiempo (``timeLimit``) CBC informa:
+    #   - status 0 (Not Solved) si no encontró ninguna solución → "timeout";
+    #   - status 1 (Optimal) pero ``sol_status`` IntegerFeasible si encontró
+    #     una solución entera sin llegar a probar que es óptima. Se aplica
+    #     igual, marcada con ``proved_optimal=False``.
+    if status_code == pulp.LpStatusNotSolved:
+        return LPSolution(
+            status="timeout",
+            objective=None,
+            x_assignments={},
+            tipo_resuelto={},
+            over={},
+            under={},
+            solver_seconds=elapsed,
+            error_message=(
+                f"El solver se quedó sin tiempo ({config.timeout_seconds}s) "
+                "antes de encontrar una solución."
+            ),
+            proved_optimal=False,
+        )
     if status_code != 1:
         return LPSolution(
             status="infeasible" if status_str == "infeasible" else status_str,
@@ -1129,7 +1058,6 @@ def solve(
             tipo_resuelto={},
             over={},
             under={},
-            alpha_resuelto={},
             solver_seconds=elapsed,
             error_message=f"Solver no encontró solución óptima: {status_str}",
         )
@@ -1137,7 +1065,6 @@ def solve(
     # Extraer asignaciones.
     x = vars_dict["x"]
     t_vars = vars_dict["t"]
-    alpha_vars = vars_dict.get("alpha", {})
     over_vars = vars_dict["over"]
     under_vars = vars_dict["under"]
 
@@ -1154,12 +1081,6 @@ def solve(
             continue
         tipo_resuelto[hid] = "laboratorio" if v > 0.5 else "teorica"
 
-    alpha_resuelto: dict[str, float] = {}
-    for cid, var in alpha_vars.items():
-        v = var.value()
-        if v is not None:
-            alpha_resuelto[cid] = float(v)
-
     over = {hid: (var.value() or 0.0) for hid, var in over_vars.items()}
     under = {hid: (var.value() or 0.0) for hid, var in under_vars.items()}
 
@@ -1170,8 +1091,11 @@ def solve(
         tipo_resuelto=tipo_resuelto,
         over=over,
         under=under,
-        alpha_resuelto=alpha_resuelto,
         solver_seconds=elapsed,
+        proved_optimal=(
+            getattr(prob, "sol_status", None)
+            != pulp.LpSolutionIntegerFeasible
+        ),
     )
 
 
@@ -1435,25 +1359,11 @@ def _build_details_json(
         inputs.horarios, inputs.aulas, inputs.materia_lab_map,
         sedes_admis_por_mat, aula_sede_id_map, sede_nombre_map,
     )
-    # Si hubo redistribución de α, registramos la propuesta junto con
-    # el coef actual para que la UI pueda mostrar el diff sin re-correr
-    # el LP.
-    alpha_diff = []
-    if solution.alpha_resuelto:
-        for cid, alpha_new in solution.alpha_resuelto.items():
-            alpha_old = inputs.coef_actual.get(cid, 0.0)
-            alpha_diff.append({
-                "comision_id": cid,
-                "alpha_actual": alpha_old,
-                "alpha_propuesto": alpha_new,
-                "delta": alpha_new - alpha_old,
-            })
     return {
         "horarios": detalle_horarios,
         "n_sobreocupados": n_sobre,
         "n_subutilizados": n_sub,
         "heatmap_por_sede": heatmap_por_sede,
-        "alpha_propuestos": alpha_diff,
     }
 
 
@@ -1492,11 +1402,16 @@ def persist_run(
     # (o si se saltó por infactibilidad estructural), qué causa
     # concreta hay (con lista de bloqueos), qué horarios quedaron
     # sin aula y qué restricciones estaban activas con qué valor.
+    # Sólo una corrida optimal escribe aulas (``apply_solution``). Con
+    # cualquier otro estado el plan conserva las que tenía, así que sus
+    # horarios no están «sin aula»: la lista queda vacía.
     horarios_sin_asignar = [
         h.id for h in inputs.horarios
-        if h.id not in solution.x_assignments
+        if solution.status == "optimal"
+        and h.id not in solution.x_assignments
         and h.id not in inputs.no_ocupa_aula_ids
     ]
+    plan_sin_cambios = " Esta corrida no cambió las aulas del plan."
     if solution.status == "optimal":
         veredicto_status = "optimal"
         resumen = (
@@ -1506,6 +1421,11 @@ def persist_run(
             f"{len(inputs.no_ocupa_aula_ids)} son virtuales y no "
             "toman aula)."
         )
+        if not solution.proved_optimal:
+            resumen += (
+                f" Se alcanzó el tiempo máximo ({config.timeout_seconds}s): "
+                "solución sin prueba de optimalidad."
+            )
         causa = None
     elif reporte_estructural is not None and not reporte_estructural.factible:
         veredicto_status = "infeasible_estructural"
@@ -1513,6 +1433,7 @@ def persist_run(
             f"❌ El plan es infactible estructuralmente. Se detectaron "
             f"{reporte_estructural.n_bloqueos()} bloqueo(s) antes de "
             "correr el solver — corregilos y volvé a intentar."
+            + plan_sin_cambios
         )
         causa = (
             f"{reporte_estructural.n_bloqueos()} bloqueo(s) por reglas: "
@@ -1529,14 +1450,16 @@ def persist_run(
             "❌ El solver reportó infactibilidad. Revisá el detalle "
             "abajo para ver qué combinación de restricciones causa "
             "el problema (diagnóstico estructural o IIS)."
+            + plan_sin_cambios
         )
         causa = solution.error_message or "Sin causa identificable."
     elif solution.status == "timeout":
         veredicto_status = "timeout"
         resumen = (
-            f"⏱ El solver alcanzó el timeout de "
-            f"{config.timeout_seconds}s sin resolver. Aumentá el "
-            "timeout o revisá si hay una causa estructural."
+            f"⏱ Se agotó el tiempo máximo del solver "
+            f"({config.timeout_seconds}s) sin encontrar ninguna solución. "
+            "Aumentá el tiempo máximo o revisá si hay una causa "
+            "estructural." + plan_sin_cambios
         )
         causa = "Timeout del solver."
     else:
@@ -1544,10 +1467,12 @@ def persist_run(
         resumen = (
             f"⚠️ Estado inesperado del solver: {solution.status}. "
             f"{solution.error_message or ''}"
+            + plan_sin_cambios
         )
         causa = solution.error_message
     details["veredicto"] = {
         "status": veredicto_status,
+        "proved_optimal": solution.proved_optimal,
         "resumen": resumen,
         "causa_infactibilidad": causa,
         "bloqueos_diagnosticados": [
@@ -1574,7 +1499,6 @@ def persist_run(
             "margen_min_intersede_minutos":
                 config.margen_min_intersede_minutos,
             "lambda_intersede": config.lambda_intersede,
-            "activar_alpha": config.activar_alpha,
             "respetar_ediciones_manuales":
                 config.respetar_ediciones_manuales,
             "timeout_seconds": config.timeout_seconds,
@@ -1703,7 +1627,6 @@ def persist_run(
         lambda_under=config.lambda_under,
         tol_over=config.tol_over,
         tol_under=config.tol_under,
-        activar_alpha=config.activar_alpha,
         respetar_ediciones_manuales=config.respetar_ediciones_manuales,
         timeout_seconds=config.timeout_seconds,
         status=solution.status,
@@ -1786,8 +1709,7 @@ def _run_iis_relajacion(
 
     Args:
         inputs: los mismos `LPInputs` del run principal.
-        config: misma config (lambdas, etc) — el toggle alpha se
-            preserva.
+        config: misma config (lambdas, etc).
 
     Returns:
         dict con estructura::
@@ -1925,7 +1847,7 @@ def _run_iis_relajacion(
         reglas_del_modelo.append("R12")
 
     for ri in reglas_del_modelo:
-        prob_r, _ = build_model(inputs, config, relax={ri})
+        prob_r, vars_r = build_model(inputs, config, relax={ri})
         feas = es_factible(prob_r, config)
         item: dict = {
             "feasible_relajado": feas,
@@ -2486,42 +2408,6 @@ def run_lp(
     return run
 
 
-def aplicar_alpha_propuesto(
-    session: Session,
-    plan_id: str,
-    alpha_dict: dict[str, float],
-) -> int:
-    """Persiste los α* propuestos por el LP en
-    ``ComisionDB.coef_asignacion`` para las comisiones del plan.
-
-    Args:
-        session: SQLAlchemy session.
-        plan_id: ID del plan al que pertenecen las comisiones.
-        alpha_dict: comision_id -> α* nuevo.
-
-    Returns:
-        Cantidad de comisiones actualizadas.
-    """
-    n = 0
-    if not alpha_dict:
-        return 0
-    comisiones = list(session.exec(
-        select(ComisionDB).where(
-            ComisionDB.plan_cursada_id == plan_id,
-            ComisionDB.id.in_(alpha_dict.keys()),  # type: ignore[attr-defined]
-        )
-    ).all())
-    for com in comisiones:
-        nuevo = alpha_dict.get(com.id)
-        if nuevo is None:
-            continue
-        com.coef_asignacion = float(nuevo)
-        session.add(com)
-        n += 1
-    session.commit()
-    return n
-
-
 # =============================================================================
 # Edición del PATRÓN (HorarioDB.aula_id)
 # =============================================================================
@@ -2763,9 +2649,9 @@ def get_aulas_disponibles_para_horario(
         o el ``HorarioDB.tipo_clase`` actual.
       - Sin choque con OTROS HorarioDB del mismo plan en la misma
         franja (mismo día y solapamiento horario).
-      - Restriccion de sede (R8): si ``horario.carrera_asignada`` esta
-        seteado, solo aulas de sedes admisibles para esa carrera;
-        sino, sedes admisibles segun la materia (comun/exclusiva).
+      - Restriccion de sede (R8): sedes admisibles segun el grupo de
+        la materia (solo el modo DURO con lista no vacia filtra);
+        ``carrera_asignada`` es solo una etiqueta y no interviene.
         Excepcion: labs compatibles con la materia siempre pasan
         (misma logica que en ``build_inputs``).
 

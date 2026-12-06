@@ -42,6 +42,13 @@ REM "from src.database.connection import ..." de app/main.py funcionan
 REM independientemente del contexto de arranque.
 set "PYTHONPATH=%~dp0;%PYTHONPATH%"
 
+REM Migraciones y copia de seguridad ANTES de abrir la app (D-054): si init_db()
+REM corriera recien con la primera sesion del navegador, la base quedaria sin
+REM migrar hasta que alguien la abra. Si falla, no se abre la app.
+echo Actualizando la base de datos (si hace falta, se guarda una copia antes)...
+"%UV_BIN%" run --frozen python -c "from src.database.connection import init_db; init_db()"
+if errorlevel 1 goto error_migracion
+
 "%UV_BIN%" run streamlit run app/main.py ^
     --server.headless=false ^
     --server.address=localhost ^
@@ -52,6 +59,14 @@ goto end
 :error
 echo.
 echo Hubo un problema al preparar la aplicacion.
+echo Copiar el mensaje de error de arriba y contactar al soporte.
+pause
+exit /b 1
+
+:error_migracion
+echo.
+echo No pude actualizar la base de datos. La aplicacion NO se abrio.
+echo Si el problema es la copia de seguridad, la base quedo sin cambios.
 echo Copiar el mensaje de error de arriba y contactar al soporte.
 pause
 exit /b 1

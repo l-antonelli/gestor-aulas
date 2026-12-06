@@ -10,6 +10,7 @@ from src.database.models import AulaDB, MateriaDB, MateriaLaboratorioDB, SedeDB
 from src.services.crud_services import materia_service
 from src.ui.materia_form_renderer import MateriaFormRenderer
 from src.ui.carrera_status_widget import CarreraStatusWidget
+from src.ui.dictado_etiquetas import REC_OPCIONES, rec_label
 from src.ui.materia_carrera_editor import MateriaCarreraEditor
 
 # Import relationship definitions to register relationships
@@ -388,14 +389,9 @@ def render_custom_materia_page():
 
                                 # Override de recursado: 3 estados (default carrera, forzar Sí, forzar No)
                                 _rec_default = default_values.get("dicta_recursado")
-                                _rec_options = [
-                                    "Según Carrera",
-                                    "Sí (forzar)",
-                                    "No (forzar)",
-                                ]
-                                _rec_idx = (
-                                    0 if _rec_default is None
-                                    else (1 if _rec_default else 2)
+                                _rec_options = REC_OPCIONES
+                                _rec_idx = REC_OPCIONES.index(
+                                    rec_label(_rec_default)
                                 )
                                 _rec_choice = st.selectbox(
                                     "Recursado (excepción para esta materia)",
@@ -407,7 +403,7 @@ def render_custom_materia_page():
                                         "que esta materia igual se cree "
                                         "en los ciclos (o al revés), "
                                         "elegí una excepción. "
-                                        "'Según Carrera' respeta lo que "
+                                        "'Como la carrera' respeta lo que "
                                         "diga la carrera."
                                     ),
                                 )

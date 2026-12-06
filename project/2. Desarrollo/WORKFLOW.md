@@ -680,11 +680,22 @@ hoja por año lectivo.
      la comisión del archivo se rechaza si el nombre choca (unicidad
      case-insensitive dentro de la misma materia) y el error se
      acumula en `result.errors`. Con `reemplazar`, borra entries +
-     comisiones previas antes de crear las nuevas, **preservando los
-     atributos manuales de las comisiones homónimas** (cupo,
-     descripción, coeficiente de asignación, carrera asignada — el
-     archivo de horarios no trae esos campos y no puede reponerlos;
-     fix auditoría 2026-09-23). Con `ignorar`, la materia queda
+     comisiones previas antes de crear las nuevas, **devolviendo los
+     atributos manuales** (cupo, descripción, coeficiente de
+     asignación, carrera asignada — el archivo de horarios no trae esos
+     campos y no puede reponerlos; fix auditoría 2026-09-23). La
+     configuración de cada comisión vieja se devuelve a una comisión del
+     archivo (fix 2026-12-05, H2, D-041 y revisión): primero a la que
+     coincide en **código y nombre**; después a la que coincide en
+     **nombre**; y por último por **código**, sólo con las viejas cuyo
+     nombre no está en el archivo. Cada una se usa una sola vez. Si la
+     configuración pasa por código a una comisión con otro nombre, la
+     vista previa lo avisa; si una comisión con carrera asignada o
+     descripción ya no está en el archivo, avisa que se pierde. Una
+     comisión **sin código** conserva el número que tenía sólo si el
+     archivo no se lo declara a otra; si no, se le asigna el primer
+     número libre (el orden de las filas no importa y ninguna comisión
+     del archivo se descarta por eso). Con `ignorar`, la materia queda
      intacta. Si el archivo trae el mismo dictado bajo dos códigos
      que resuelven a la misma materia (código de plan + Guaraní), el
      borrado del `reemplazar` se hace una sola vez y el segundo
@@ -1198,9 +1209,6 @@ propagación a `ClaseDB` con `fecha ≥ fecha_desde`) y cubre:
 - Vista cronograma por aula con selector de semana.
 - Edición manual de aula con dialog de tres modos (puntual /
   rango / desde hoy) y validación pre-confirmación.
-- Toggle α opcional para que el LP redistribuya
-  `coef_asignacion` entre comisiones del mismo dictado (R7), con
-  diff visual y persistencia bajo confirmación.
 
 Detalle completo de la implementación:
 [`asignador_implementacion.md`](asignador_implementacion.md).

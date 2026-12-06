@@ -21,7 +21,74 @@ comisiones, pronóstico de inscriptos y registro de cambios.
 
 **Recomendado para usuarios que sólo quieren usar la aplicación.**
 No hace falta instalar Python, ni saber usar la terminal, ni correr
-`pip install`. Alcanza con descomprimir un ZIP y hacer doble click.
+`pip install`. Hay dos caminos: el **instalador de Windows** (el más
+fácil) o el **ZIP portable** (Windows y macOS).
+
+### Instalador de Windows (recomendado)
+
+1. Entrar a la [**página de releases del proyecto**](https://github.com/l-antonelli/gestor-aulas/releases/latest).
+2. Descargar **`Instalar-GestorAulas-vX.Y.Z.exe`** y hacerle doble click.
+3. Windows puede mostrar **"Windows protegió su PC"** (SmartScreen)
+   porque el instalador no está firmado digitalmente. Es esperable:
+   click en **Más información** → **Ejecutar de todas formas**.
+4. Seguir el asistente. No pide permisos de administrador: instala en
+   `%LOCALAPPDATA%\Programs\GestorAulas` y deja un acceso directo
+   **Gestor de Aulas** en el menú Inicio (y en el Escritorio, si se deja
+   tildada la opción).
+5. Abrir la aplicación con ese acceso directo. La **primera corrida
+   tarda ~1 minuto** y necesita Internet (baja Python y las librerías,
+   igual que el ZIP). Se abre sola en el navegador en
+   <http://localhost:8501>.
+6. Para **cerrar** la aplicación: cerrar la ventana negra de terminal.
+
+**Dónde quedan los datos.** La base de datos del usuario vive en
+`%LOCALAPPDATA%\GestorAulas\data\database.db`, **fuera** de la carpeta
+de la aplicación. La primera vez se crea a partir de la base inicial que
+trae el instalador.
+
+La aplicación trabaja siempre sobre **esa copia**: al arrancar aplica
+sus migraciones de base de datos (`init_db()`) sobre la copia del
+usuario, y la base inicial de la carpeta de la aplicación no se
+modifica. Por eso es normal que la base cambie sola la primera vez que
+se abre una versión nueva.
+
+- **Actualizar:** correr el instalador de la versión nueva. Reemplaza la
+  aplicación y **no pisa** la base de datos.
+- **Desinstalar:** desde *Configuración → Aplicaciones*. Pregunta si
+  también se quiere borrar la base (y con ella los respaldos); por
+  defecto conserva todo.
+- **Dos copias, dos bases:** la aplicación instalada y la del ZIP
+  portable (que guarda la base en su propia carpeta `data/`) no
+  comparten datos. Para pasar los datos de una a otra alcanza con
+  copiar el archivo `database.db`.
+
+**Respaldo automático antes de migrar.** Cuando la versión de la
+aplicación cambia, antes de migrar la base se guarda una copia en
+`%LOCALAPPDATA%\GestorAulas\data\backups`, con nombre
+`database_pre-v<versión>_<fecha>.db`. Se conservan las últimas 3; las
+más viejas se borran solas. Si el respaldo falla, la aplicación no
+migra la base (queda como estaba).
+
+Para **volver a una copia**: cerrar la aplicación (la ventana negra),
+copiar el respaldo elegido sobre database.db, renombrándola a
+`database.db` (`%LOCALAPPDATA%\GestorAulas\data\database.db`), y abrir
+la versión que corresponde: la copia `pre-vX.Y.Z` es la base tal como
+estaba antes de migrar a esa versión, así que se abre con la versión
+anterior (una versión nueva vuelve a migrarla al arrancar).
+
+Los respaldos viven junto a la base: al desinstalar, si se elige borrar
+la base, también se borran los respaldos.
+
+**Problema conocido.** Al desinstalar, en algunas PC queda la carpeta
+vacía `%LOCALAPPDATA%\Programs\GestorAulas` (sin archivos adentro):
+Windows la mantiene tomada y el desinstalador no puede borrarla. No
+afecta a nada: se puede borrar a mano más tarde (o reiniciando la PC) y
+reinstalar sobre ella funciona normalmente.
+
+### ZIP portable (Windows y macOS)
+
+Si no se quiere instalar nada, o se usa macOS: alcanza con descomprimir
+un ZIP y hacer doble click.
 
 ### Requisitos previos
 
@@ -132,9 +199,7 @@ pytest tests/            # con el venv activado
 ```
 
 Los tests no requieren infraestructura externa: usan una base SQLite
-temporal en memoria. Hay un grupo conocido de tests del asignador
-(alrededor de 20) que fallan porque sus datos de prueba quedaron
-desalineados con el modelo actual; el resto pasa.
+temporal en memoria. La suite completa pasa sin fallos.
 
 ### Reinicializar la base de datos
 
@@ -172,6 +237,37 @@ operativo (`~/.cache/uv` en macOS y Linux, `%LOCALAPPDATA%\uv` en
 Windows) y las instala en un entorno virtual local. En corridas
 siguientes ese cache se reutiliza y todo arranca casi al instante.
 
+### El instalador de Windows
+
+El instalador envuelve **el mismo contenido** que el ZIP portable y no
+lo reemplaza: el ZIP se sigue armando igual.
+
+```bash
+scripts/build_installer.sh [version]   # deja dist/Instalar-GestorAulas-vX.Y.Z.exe
+```
+
+El script corre `scripts/build_portable_zip.sh` (que deja el contenido en
+`dist/gestor-aulas/`) y compila `installer/gestor-aulas.iss` con
+[Inno Setup](https://jrsoftware.org/isinfo.php): con `iscc` si está en el
+`PATH`, y si no con Docker (imagen `amake/innosetup`, Inno Setup sobre
+Wine), que es el camino normal desde macOS o Linux. Si no se pasa
+versión, la lee de `pyproject.toml`.
+
+| Pieza | Qué hace |
+|---|---|
+| `installer/gestor-aulas.iss` | Instalación por usuario, acceso directo y desinstalador. El `AppId` **no se cambia nunca**: es lo que hace que una versión nueva actualice a la anterior. |
+| `installer/lanzador.bat` | Lo que abre el acceso directo. Fija `DATABASE_URL` hacia `%LOCALAPPDATA%\GestorAulas\data\database.db` y copia ahí la base inicial sólo si no existe. `start.bat` no se usa en la versión instalada. |
+| `.github/workflows/release-instalador.yml` | Al publicar una release arma el `.exe` y lo sube como asset; también se puede correr a mano desde *Actions* (queda como artefacto). |
+
+Notas para quien mantenga esto:
+
+- El tag de la release tiene que coincidir con la versión de
+  `pyproject.toml` (`vX.Y.Z`); el workflow lo verifica y falla si no.
+- El código **no se firma**: SmartScreen avisa en la primera instalación
+  (ver arriba). Firmarlo requeriría un certificado de pago.
+- Lo que sólo se puede probar en un Windows real: el doble click, el
+  acceso directo, la primera corrida (`uv sync`) y el aviso de SmartScreen.
+
 Los detalles completos de por qué elegimos este esquema, qué
 alternativas descartamos y cómo se re-empaqueta el sistema para
 distribuir una nueva versión están en
@@ -194,7 +290,8 @@ gestor-aulas/
 ├── data/                       Datos
 │   ├── database.db             Base SQLite (incluida en el repo)
 │   └── input/                  Excel de entrada
-├── scripts/                    Carga inicial, ZIP portable, informe y Drive
+├── installer/                  Instalador de Windows (Inno Setup + lanzador)
+├── scripts/                    Carga inicial, ZIP portable, instalador, informe y Drive
 ├── tests/                      Tests automatizados
 ├── project/                    Documentación del proyecto
 │   └── README.md               Índice maestro de la documentación

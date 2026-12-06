@@ -1,25 +1,26 @@
-"""Panel de divergencias entre los dictados de un ciclo y las reglas
-vigentes en MateriaDB/CarreraDB.
+"""Panel de lo que no coincide entre los dictados de un ciclo y el plan.
 
 Componente reutilizable para la pagina de Ciclos (`4_📆_Ciclos.py`).
-Muestra en tres secciones colapsables (una por categoria de divergencia)
-las materias/dictados afectados, con acciones fila-a-fila:
+Muestra en tres secciones (una por categoria) las materias/dictados
+afectados, con acciones fila-a-fila. Un boton, un efecto:
 
-- **to_create** (materia del plan sin dictado, regla dice que si):
-  - `[✅ Crear]`: crea el dictado.
-  - `[⏭️ Omitir en regla]`: setea MateriaDB.dicta_recursado=False para
-    que ciclos futuros la skippen automaticamente.
+- **Faltan** (materia del plan sin dictado, y Recursado dice que si):
+  - `✅ Crear dictado`: crea el dictado.
+  - `🚫 Recursado de la materia: No`: guarda Recursado = No en la materia
+    (vale para todos los ciclos; este ciclo no cambia).
 
-- **to_delete** (dictado huerfano, la materia ya no esta en el plan):
-  - `[🗑️ Borrar]`: borra el dictado y nullifica clases huerfanas.
+- **Sobran** (dictado huerfano: la materia ya no esta en el plan):
+  - `🗑️ Borrar dictado` (fila) o `🗑️ Borrar los N dictados...` (masivo,
+    con confirmacion): borra el dictado y deja sus clases sin dictado.
 
-- **rule_says_skip_but_exists** (dictado existe pero regla dice skippear):
-  - `[🗑️ Borrar]`.
-  - `[⬆️ Promover a regla]`: setea MateriaDB.dicta_recursado=True para
-    que ciclos futuros la creen automaticamente.
+- **🔶 Excepciones** (el dictado existe aunque Recursado dice que la
+  materia no se dicta en este cuatrimestre):
+  - `🗑️ Borrar dictado`.
+  - `✔️ Recursado de la materia: Sí`: guarda Recursado = Sí en la materia
+    (vale para todos los ciclos) y deja de ser una excepcion.
 
-Adicionalmente ofrece un boton masivo "Aplicar todo (crear + borrar)"
-que corre `sync_dictados_para_ciclo(apply=True)`.
+Crear los que faltan es el boton de la parte superior de la pagina
+(`etiqueta_crear_faltantes`); este panel ya no mezcla crear y borrar.
 """
 
 from __future__ import annotations
@@ -27,12 +28,12 @@ from __future__ import annotations
 import streamlit as st
 
 from src.database.connection import get_session
+from src.ui.dictado_etiquetas import etiqueta_excepciones
 from src.services.change_log_service import change_context
 from src.services.dictado_service import (
     borrar_dictado_de_ciclo,
     create_dictado_for_materia,
     promover_a_regla,
-    sync_dictados_para_ciclo,
 )
 
 
@@ -49,111 +50,164 @@ def _fmt_ubicacion(item: dict) -> str:
     return "—"
 
 
+def etiqueta_crear_faltantes(n: int) -> str:
+    """Texto del boton superior: dice cuantos dictados crea (sólo crea)."""
+    if n == 0:
+        return "➕ Crear dictados (ya están todos)"
+    if n == 1:
+        return "➕ Crear el dictado que falta"
+    return f"➕ Crear los {n} dictados que faltan"
+
+
+def etiqueta_borrar_huerfanos(n: int) -> str:
+    """Texto del boton masivo del panel: dice cuantos dictados borra."""
+    if n == 1:
+        return "🗑️ Borrar el dictado cuya materia ya no está en el plan"
+    return f"🗑️ Borrar los {n} dictados cuya materia ya no está en el plan"
+
+
+def _materias(n: int) -> str:
+    return "1 materia" if n == 1 else f"{n} materias"
+
+
+def _borrar_huerfanos(ciclo_id: str, items: list[dict]) -> None:
+    """Borra los dictados huerfanos (sólo borra; no crea nada)."""
+    n = 0
+    with next(get_session()) as _s:
+        with change_context(
+            origin="ui:ciclos",
+            reason=(
+                f"Borrar {len(items)} dictado(s) cuya materia ya no está "
+                f"en el plan del ciclo {ciclo_id} (desde el panel)"
+            ),
+        ):
+            for it in items:
+                if it.get("dictado_id") and borrar_dictado_de_ciclo(
+                    _s, ciclo_id, it["dictado_id"],
+                ):
+                    n += 1
+    st.toast(f"🗑️ {n} dictado(s) borrado(s).")
+    st.rerun()
+
+
 def render_panel_divergencias(
     ciclo_id: str,
     drift,
-    *,
-    on_change_key: str = "dict_resync_pending",
 ) -> None:
-    """Renderiza el panel completo de divergencias.
+    """Renderiza el panel de lo que no coincide entre el ciclo y el plan.
 
     Args:
-        ciclo_id: ciclo a sincronizar.
+        ciclo_id: ciclo a revisar.
         drift: `DriftSummary` computado previamente (evita re-consultar).
-        on_change_key: session_state key que se setea a True cuando el
-            usuario aplica cualquier cambio (para que la pagina llamante
-            re-sincronice sus caches).
     """
     if drift.is_clean:
         st.success(
-            "✅ No hay divergencias: los dictados del ciclo están "
-            "alineados con las reglas vigentes."
+            "✅ El ciclo coincide con el plan: no faltan ni sobran "
+            "dictados y no hay excepciones."
         )
         return
 
     n_create = len(drift.to_create)
     n_delete = len(drift.to_delete)
+    n_exc = drift.n_excepciones
     n_keep_skip = len(drift.rule_says_skip_but_exists)
 
-    st.markdown(
-        f"### ⚠️ Divergencias: {n_create} a crear · {n_delete} a "
-        f"borrar · {n_keep_skip} existen pero la regla dice que no"
-    )
-    st.caption(
-        "Compara los dictados del ciclo contra las materias del plan "
-        "asignado y las reglas de recursado (a nivel materia y a nivel "
-        "carrera). Cada fila tiene acciones para aplicar puntualmente "
-        "o promover la decisión a la regla general."
-    )
-
-    # ----- Botón masivo "Aplicar todo" -----
-    _bc1, _bc2, _bc_rest = st.columns([2, 3, 5])
-    with _bc1:
-        if (n_create + n_delete) > 0 and st.button(
-            f"⚡ Aplicar todo ({n_create + n_delete} cambios)",
-            type="primary",
-            key=f"btn_apply_all_divergencias_{ciclo_id}",
-            help=(
-                "Aplica los cambios de 'materias sin dictado' y "
-                "'dictados huérfanos'. NO toca 'existen pero la regla "
-                "dice que no' (esos requieren decisión explícita "
-                "fila por fila)."
-            ),
-        ):
-            with next(get_session()) as _s:
-                with change_context(
-                    origin="ui:ciclos",
-                    reason=(
-                        f"Sincronización masiva del ciclo {ciclo_id} "
-                        "desde el panel de divergencias"
-                    ),
-                ):
-                    res = sync_dictados_para_ciclo(_s, ciclo_id, apply=True)
-            st.session_state[on_change_key] = True
-            st.toast(
-                f"✅ {res.n_changes} cambio(s) aplicado(s): "
-                f"{len(res.to_create)} creado(s), "
-                f"{len(res.to_delete)} borrado(s)."
-            )
-            st.rerun()
-    with _bc2:
-        st.caption(
-            "Los cambios en 'existen pero la regla dice que no' NO se "
-            "aplican masivamente — hay que decidir fila a fila."
+    if drift.coincide_con_plan:
+        # Sólo hay excepciones 🔶: son deliberadas, no un error.
+        st.markdown(
+            "### ✅ El ciclo coincide con el plan · "
+            f"{etiqueta_excepciones(n_exc)} "
+            + ("(deliberada)" if n_exc == 1 else "(deliberadas)")
         )
+    else:
+        st.markdown(
+            f"### ⚠️ El ciclo no coincide con el plan: faltan {n_create} "
+            f"dictado{'' if n_create == 1 else 's'} · sobran {n_delete} · {etiqueta_excepciones(n_exc)}"
+        )
+    if drift.excepciones_modalidad:
+        st.caption(
+            "🔶 Las excepciones de modalidad (el dictado es virtual o "
+            "presencial distinto a su materia) se ven en cada entrada, "
+            "abajo."
+        )
+
+    # ----- Boton masivo: sólo borra los huerfanos -----
+    _confirm_key = f"dict_confirming_apply_all_{ciclo_id}"
+    if n_delete > 0:
+        if st.session_state.get(_confirm_key, False):
+            st.warning(
+                f"⚠️ Vas a **borrar {n_delete} dictado(s)** de este ciclo: "
+                "sus materias ya no están en el plan. Las clases asociadas "
+                "quedan sin dictado (no se borran). No se puede deshacer "
+                "desde acá."
+            )
+            _k1, _k2, _k_rest = st.columns([2, 1.5, 5])
+            with _k1:
+                if st.button(
+                    f"✅ Confirmar: borrar {n_delete} dictado(s)",
+                    type="primary",
+                    key=f"btn_borrar_huerfanos_confirm_{ciclo_id}",
+                ):
+                    st.session_state[_confirm_key] = False
+                    _borrar_huerfanos(ciclo_id, drift.to_delete)
+            with _k2:
+                if st.button(
+                    "↩️ Cancelar",
+                    key=f"btn_borrar_huerfanos_cancel_{ciclo_id}",
+                ):
+                    st.session_state[_confirm_key] = False
+                    st.rerun()
+        else:
+            if st.button(
+                etiqueta_borrar_huerfanos(n_delete),
+                type="primary",
+                key=f"btn_borrar_huerfanos_{ciclo_id}",
+                help=(
+                    "Borra los dictados de las materias que ya no están en "
+                    "el plan del ciclo. No crea nada y no toca las "
+                    "excepciones. Te pide confirmar antes."
+                ),
+            ):
+                st.session_state[_confirm_key] = True
+                st.rerun()
 
     st.divider()
 
     # ----- Seccion to_create -----
     if n_create > 0:
         with st.expander(
-            f"➕ Materias del plan sin dictado ({n_create})",
+            f"➕ Faltan estos dictados ({n_create})",
             expanded=True,
         ):
             st.caption(
-                "La materia está en el plan del ciclo y la regla de "
-                "recursado dice que debería existir un dictado, pero "
-                "no está creado."
+                "La materia está en el plan del ciclo y Recursado dice que "
+                "se dicta, pero el dictado todavía no existe. Se crean con "
+                "el botón de arriba o de a uno."
             )
+            _omitibles = [
+                it for it in drift.to_create
+                if not it.get("omitir_sin_efecto")
+            ]
+            _n_sin_efecto = n_create - len(_omitibles)
+            if _n_sin_efecto:
+                st.caption(
+                    f"{_materias(_n_sin_efecto)} de esta lista son anuales "
+                    "o compartidas por varias carreras: cambiarles el "
+                    "Recursado no cambia nada, así que no entran en el "
+                    "botón masivo."
+                )
             _render_bulk_promover(
-                ciclo_id, drift.to_create, on_change_key,
+                ciclo_id, _omitibles,
                 accion="omitir-en-regla",
-                boton_label="⏭️ Omitir TODAS en regla",
                 confirm_prefix=f"omitir_{ciclo_id}",
-                help_text=(
-                    "Marca 'no dicta recursado' en el catálogo para "
-                    "TODAS las materias de esta lista. En ciclos "
-                    "futuros dejarán de aparecer como esperadas. NO "
-                    "crea ni borra dictados en este ciclo."
-                ),
             )
             for it in drift.to_create:
-                _render_row_to_create(ciclo_id, it, on_change_key)
+                _render_row_to_create(ciclo_id, it)
 
     # ----- Seccion to_delete -----
     if n_delete > 0:
         with st.expander(
-            f"🗑️ Dictados huérfanos ({n_delete})",
+            f"🗑️ Sobran: su materia ya no está en el plan ({n_delete})",
             expanded=True,
         ):
             st.caption(
@@ -162,50 +216,39 @@ def render_panel_divergencias(
                 "de plan)."
             )
             for it in drift.to_delete:
-                _render_row_to_delete(ciclo_id, it, on_change_key)
+                _render_row_to_delete(ciclo_id, it)
 
     # ----- Seccion rule_says_skip_but_exists -----
     if n_keep_skip > 0:
         with st.expander(
-            f"⚠️ Existen pero la regla dice que no ({n_keep_skip})",
+            f"🔶 Excepciones: existen aunque Recursado dice que no ({n_keep_skip})",
             expanded=False,
         ):
             st.caption(
-                "El dictado fue creado (probablemente a mano) pero las "
-                "reglas actuales de la materia o de la carrera dicen "
-                "que no debería existir. **No se borran automáticamente**. "
-                "Elegí: borrarlos si fue error, o promover la decisión "
-                "a regla general para que en ciclos futuros no se "
-                "marquen como divergencia."
+                "🔶 El dictado existe (probablemente lo creaste a mano) "
+                "aunque, según Recursado, la materia no se dicta en este "
+                "cuatrimestre. **No se borra solo.** Podés borrarlo si fue "
+                "un error, o poner Recursado = Sí en la materia para que "
+                "deje de ser una excepción."
             )
             _render_bulk_promover(
-                ciclo_id, drift.rule_says_skip_but_exists, on_change_key,
+                ciclo_id, drift.rule_says_skip_but_exists,
                 accion="crear-en-regla",
-                boton_label="⬆️ Promover TODAS a regla",
                 confirm_prefix=f"promover_{ciclo_id}",
-                help_text=(
-                    "Marca 'sí dicta recursado' en el catálogo para "
-                    "TODAS las materias de esta lista. En ciclos "
-                    "futuros pasarán a ser esperadas por defecto. NO "
-                    "crea ni borra dictados en este ciclo."
-                ),
             )
             for it in drift.rule_says_skip_but_exists:
-                _render_row_keep_skip(ciclo_id, it, on_change_key)
+                _render_row_keep_skip(ciclo_id, it)
 
 
 def _render_bulk_promover(
     ciclo_id: str,
     items: list[dict],
-    on_change_key: str,
     *,
     accion: str,  # "crear-en-regla" | "omitir-en-regla"
-    boton_label: str,
     confirm_prefix: str,
-    help_text: str,
 ) -> None:
-    """Boton bulk para promover a regla TODAS las materias de una
-    seccion, con confirmacion en 2 pasos.
+    """Boton masivo "Recursado: No/Sí en las N materias" de una seccion,
+    con confirmacion en 2 pasos.
 
     Estado guardado en session_state: `dict_confirming_bulk_{prefix}`
     (bool). Primer click lo setea a True; en el siguiente render, en
@@ -215,16 +258,23 @@ def _render_bulk_promover(
     if not items:
         return
     n = len(items)
+    valor = "Sí" if accion == "crear-en-regla" else "No"
+    icono = "✔️" if accion == "crear-en-regla" else "🚫"
     confirm_key = f"dict_confirming_bulk_{confirm_prefix}"
     is_confirming = bool(st.session_state.get(confirm_key, False))
 
     if not is_confirming:
-        _c1, _c_rest = st.columns([2, 5])
+        _c1, _c_rest = st.columns([3, 4])
         with _c1:
             if st.button(
-                f"{boton_label} ({n})",
+                f"{icono} Recursado: {valor} en "
+                f"{'1 materia' if n == 1 else f'las {n} materias'}",
                 key=f"btn_bulk_{confirm_prefix}",
-                help=help_text,
+                help=(
+                    f"Guarda Recursado = {valor} en el catálogo de "
+                    f"{_materias(n)} (vale para todos los ciclos). No crea "
+                    "ni borra dictados de este ciclo."
+                ),
                 use_container_width=True,
             ):
                 st.session_state[confirm_key] = True
@@ -233,22 +283,20 @@ def _render_bulk_promover(
 
     # Modo confirmacion.
     st.warning(
-        f"⚠️ Vas a modificar la regla de recursado de "
-        f"**{n} materia(s) del catálogo**. Esto **afecta todos los "
-        f"ciclos futuros** — no sólo el actual. Los dictados del "
-        f"ciclo actual **no se tocan** hasta que apliques manualmente "
-        f"(botón `⚡ Aplicar todo` o acciones fila por fila).",
+        f"⚠️ Vas a poner **Recursado = {valor}** en **{_materias(n)}** del "
+        "catálogo. Vale para **todos los ciclos**, no sólo para éste; no "
+        "crea ni borra dictados de este ciclo."
     )
-    _c1, _c2, _c_rest = st.columns([1.5, 1.2, 5])
+    _c1, _c2, _c_rest = st.columns([2, 1.2, 4])
     with _c1:
         if st.button(
-            f"✅ Confirmar ({n})",
+            f"✅ Confirmar: Recursado = {valor} en {_materias(n)}",
             type="primary",
             key=f"btn_bulk_confirm_{confirm_prefix}",
         ):
             _reason = (
                 f"Bulk promover: {accion} en {n} materia(s) desde el "
-                f"panel de divergencias del ciclo {ciclo_id}"
+                f"panel del ciclo {ciclo_id}"
             )
             n_aplicados = 0
             with next(get_session()) as _s:
@@ -259,16 +307,16 @@ def _render_bulk_promover(
                             accion=accion,
                         ):
                             n_aplicados += 1
-            st.session_state[on_change_key] = True
             st.session_state[confirm_key] = False
             st.toast(
-                f"✅ {n_aplicados}/{n} materia(s) actualizada(s) en la "
-                "regla general."
+                f"✅ Recursado de la materia = {valor} en "
+                f"{n_aplicados} de {n} (todos los ciclos). Este ciclo no "
+                "cambia."
             )
             st.rerun()
     with _c2:
         if st.button(
-            "🚫 Cancelar",
+            "↩️ Cancelar",
             key=f"btn_bulk_cancel_{confirm_prefix}",
         ):
             st.session_state[confirm_key] = False
@@ -276,10 +324,10 @@ def _render_bulk_promover(
 
 
 def _render_row_to_create(
-    ciclo_id: str, item: dict, on_change_key: str,
+    ciclo_id: str, item: dict,
 ) -> None:
     """Fila to_create con acciones [Crear] / [Omitir en regla]."""
-    c_info, c_ubic, c_a1, c_a2 = st.columns([4, 1.5, 1.2, 1.6])
+    c_info, c_ubic, c_a1, c_a2 = st.columns([3.2, 1.0, 1.4, 2.4])
     with c_info:
         st.markdown(
             f"**{item['materia_codigo']}** — {item['materia_nombre']}  \n"
@@ -292,9 +340,9 @@ def _render_row_to_create(
         st.caption(_fmt_ubicacion(item))
     with c_a1:
         if st.button(
-            "✅ Crear",
+            "✅ Crear dictado",
             key=f"btn_create_{ciclo_id}_{item['materia_codigo']}",
-            help="Crear el dictado en este ciclo.",
+            help=f"Crea el dictado de esta materia en {ciclo_id}.",
             use_container_width=True,
         ):
             with next(get_session()) as _s:
@@ -308,17 +356,22 @@ def _render_row_to_create(
                     create_dictado_for_materia(
                         _s, ciclo_id, item["materia_codigo"],
                     )
-            st.session_state[on_change_key] = True
             st.toast(f"✅ Dictado creado: {item['materia_codigo']}")
             st.rerun()
     with c_a2:
+        _sin_efecto = item.get("omitir_sin_efecto")
         if st.button(
-            "⏭️ Omitir en regla",
+            "🚫 Recursado de la materia: No",
             key=f"btn_skip_rule_{ciclo_id}_{item['materia_codigo']}",
+            disabled=bool(_sin_efecto),
             help=(
-                "Marcar la materia con 'no dicta recursado' para que "
-                "ciclos futuros la omitan automáticamente. NO crea el "
-                "dictado ni afecta otros ciclos existentes."
+                f"No disponible: {_sin_efecto}" if _sin_efecto else (
+                    "Guarda Recursado = No en la MATERIA (vale para todos "
+                    "los ciclos): no se dicta en el otro cuatrimestre. El "
+                    "dictado de este ciclo no cambia. Si la materia es del "
+                    "mismo cuatrimestre que este ciclo, recién se nota en "
+                    "los ciclos del otro cuatrimestre."
+                )
             ),
             use_container_width=True,
         ):
@@ -334,16 +387,15 @@ def _render_row_to_create(
                         _s, item["materia_codigo"], ciclo_id,
                         accion="omitir-en-regla",
                     )
-            st.session_state[on_change_key] = True
             st.toast(
-                f"⏭️ {item['materia_codigo']}: marcada como 'no "
-                "dicta recursado'. Aplica en ciclos futuros."
+                f"{item['materia_codigo']}: Recursado de la materia = No "
+                "(todos los ciclos). Este ciclo no cambia."
             )
             st.rerun()
 
 
 def _render_row_to_delete(
-    ciclo_id: str, item: dict, on_change_key: str,
+    ciclo_id: str, item: dict,
 ) -> None:
     """Fila to_delete con accion [Borrar]."""
     c_info, c_a = st.columns([6, 1.4])
@@ -354,11 +406,11 @@ def _render_row_to_delete(
         )
     with c_a:
         if st.button(
-            "🗑️ Borrar",
+            "🗑️ Borrar dictado",
             key=f"btn_delete_orphan_{ciclo_id}_{item['dictado_id']}",
             help=(
-                "Borra el dictado y sus vinculos con este ciclo. Las "
-                "clases asociadas quedan sin dictado (huérfanas) pero "
+                "Sobra: su materia ya no está en el plan del ciclo. Borra "
+                "el dictado; las clases asociadas quedan sin dictado pero "
                 "no se borran."
             ),
             use_container_width=True,
@@ -372,16 +424,15 @@ def _render_row_to_delete(
                     ),
                 ):
                     borrar_dictado_de_ciclo(_s, ciclo_id, item["dictado_id"])
-            st.session_state[on_change_key] = True
             st.toast(f"🗑️ Dictado borrado: {item['dictado_codigo']}")
             st.rerun()
 
 
 def _render_row_keep_skip(
-    ciclo_id: str, item: dict, on_change_key: str,
+    ciclo_id: str, item: dict,
 ) -> None:
     """Fila rule_says_skip_but_exists con acciones [Borrar] / [Promover]."""
-    c_info, c_ubic, c_a1, c_a2 = st.columns([4, 1.5, 1.2, 1.6])
+    c_info, c_ubic, c_a1, c_a2 = st.columns([3.2, 1.0, 1.4, 2.4])
     with c_info:
         st.markdown(
             f"**{item['materia_codigo']}** — {item['materia_nombre']}  \n"
@@ -394,9 +445,12 @@ def _render_row_keep_skip(
         st.caption(_fmt_ubicacion(item))
     with c_a1:
         if st.button(
-            "🗑️ Borrar",
+            "🗑️ Borrar dictado",
             key=f"btn_delete_keep_{ciclo_id}_{item['dictado_id']}",
-            help="Borrar este dictado (se creó por error o ya no aplica).",
+            help=(
+                "Es una excepción (Recursado dice que no se dicta en este "
+                "cuatrimestre): borrarlo si se creó por error."
+            ),
             use_container_width=True,
         ):
             with next(get_session()) as _s:
@@ -408,18 +462,17 @@ def _render_row_keep_skip(
                     ),
                 ):
                     borrar_dictado_de_ciclo(_s, ciclo_id, item["dictado_id"])
-            st.session_state[on_change_key] = True
             st.toast(f"🗑️ Dictado borrado: {item['dictado_codigo']}")
             st.rerun()
     with c_a2:
         if st.button(
-            "⬆️ Promover a regla",
+            "✔️ Recursado de la materia: Sí",
             key=f"btn_promote_{ciclo_id}_{item['materia_codigo']}",
             help=(
-                "Marcar la materia con 'sí dicta recursado' para que "
-                "ciclos futuros creen automáticamente el dictado. La "
-                "regla nueva convierte esta divergencia en el "
-                "comportamiento esperado."
+                "Guarda Recursado = Sí en la MATERIA (vale para todos los "
+                "ciclos): los ciclos futuros van a crear el dictado "
+                "automáticamente y deja de ser una excepción. El dictado de "
+                "este ciclo no cambia."
             ),
             use_container_width=True,
         ):
@@ -435,9 +488,8 @@ def _render_row_keep_skip(
                         _s, item["materia_codigo"], ciclo_id,
                         accion="crear-en-regla",
                     )
-            st.session_state[on_change_key] = True
             st.toast(
-                f"⬆️ {item['materia_codigo']}: marcada como 'sí "
-                "dicta recursado'. Aplica en ciclos futuros."
+                f"{item['materia_codigo']}: Recursado de la materia = Sí "
+                "(todos los ciclos). Este ciclo no cambia."
             )
             st.rerun()

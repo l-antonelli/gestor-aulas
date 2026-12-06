@@ -140,46 +140,103 @@ def create_comision_for_schedule(
     return com
 
 
-def create_comision_for_plan(
+def numeros_para_n_comisiones(existentes, n: int) -> list[int]:
+    """Números de comisión que se ofrecen para una materia con ``n``
+    comisiones: los que ya existen (la cátedra puede haber numerado 101 y
+    102, o dejar un hueco) y, si faltan, los enteros libres más chicos desde
+    1. Nunca oculta una comisión que existe. Hallazgo H4 de la auditoría: la
+    cantidad no es el mayor código, así que 101 y 102 son 2 comisiones y no
+    102."""
+    numeros = sorted({int(x) for x in existentes if int(x) >= 1})
+    candidato = 1
+    while len(numeros) < max(n, 1):
+        if candidato not in numeros:
+            numeros.append(candidato)
+        candidato += 1
+    return sorted(numeros)
+
+
+def _ajustar_pesos_a_uno(
+    comisiones: list[ComisionDB], *, suma_objetivo: float = 1.0,
+) -> None:
+    """Escala ``coef_asignacion`` de ``comisiones`` para que sumen
+    ``suma_objetivo``, conservando las proporciones que ya tenían (con los
+    pesos por defecto, uniformes, siguen siendo uniformes). Si todos están en
+    cero, reparte parejo. No hace commit: lo hace el llamador."""
+    if not comisiones:
+        return
+    suma = sum(c.coef_asignacion for c in comisiones)
+    for c in comisiones:
+        c.coef_asignacion = (
+            suma_objetivo * c.coef_asignacion / suma
+            if suma > 0 else suma_objetivo / len(comisiones)
+        )
+
+
+def _comisiones_de_materia_en_plan(
+    session: Session, plan_cursada_id: str, materia_codigo: str,
+) -> list[ComisionDB]:
+    return list(session.exec(
+        select(ComisionDB)
+        .where(ComisionDB.plan_cursada_id == plan_cursada_id)
+        .where(ComisionDB.materia_codigo == materia_codigo)
+    ).all())
+
+
+def agregar_comision_a_plan(
     session: Session,
     plan_cursada_id: str,
     materia_codigo: str,
     *,
-    nombre: str = "",
     numero: Optional[int] = None,
+    nombre: Optional[str] = None,
     cupo: Optional[int] = None,
-    descripcion: str = "",
-    carrera_asignada: Optional[str] = None,
-    dictado_id: Optional[str] = None,
-    coef_asignacion: float = 1.0,
+    commit: bool = True,
 ) -> ComisionDB:
-    """Crea una ``ComisionDB`` asociada a un plan de cursada."""
+    """Abre una comisión nueva en un plan **y deja los pesos de la materia
+    sumando 1** (hallazgo H1 de la auditoría de comisiones).
+
+    La comisión nueva pesa ``1/n`` (n = comisiones de la materia con la
+    nueva) y las que ya había se escalan para completar ``1 - 1/n``
+    conservando sus proporciones: con pesos por defecto queda uniforme y
+    con pesos puestos a mano se respeta el reparto relativo. Sin esto, el
+    asignador (demanda = pronóstico × peso) veía el doble de alumnos.
+
+    ``numero`` por defecto es el mayor de la materia más uno; ``nombre``,
+    ``Comision <número>`` (igual que las comisiones de un plan generado).
+    ``commit=False`` sólo hace ``flush`` (para flujos con una transacción).
+    """
+    existentes = _comisiones_de_materia_en_plan(
+        session, plan_cursada_id, materia_codigo,
+    )
     if numero is None:
-        numero = _next_numero_libre(
-            session, materia_codigo, plan_cursada_id=plan_cursada_id,
-        )
-    if cupo is None:
-        cupo = _resolve_default_cupo(session, materia_codigo)
-    if not nombre:
-        nombre = f"Comisión {numero}"
+        numero = max((c.numero for c in existentes), default=0) + 1
+    n_total = len(existentes) + 1
+    peso_nueva = 1.0 / n_total
+    _ajustar_pesos_a_uno(existentes, suma_objetivo=1.0 - peso_nueva)
+    for c in existentes:
+        session.add(c)
 
     com = ComisionDB(
         id=str(uuid.uuid4()),
         materia_codigo=materia_codigo,
         schedule_id=None,
         plan_cursada_id=plan_cursada_id,
-        dictado_id=dictado_id,
         comision_key=f"{materia_codigo}-{numero:03d}",
-        nombre=nombre,
+        nombre=nombre or f"Comision {numero}",
         numero=numero,
-        cupo=cupo,
-        descripcion=descripcion,
-        coef_asignacion=coef_asignacion,
-        carrera_asignada=carrera_asignada,
+        cupo=cupo if cupo is not None else _resolve_default_cupo(
+            session, materia_codigo,
+        ),
+        descripcion="",
+        coef_asignacion=peso_nueva,
     )
     session.add(com)
-    session.commit()
-    session.refresh(com)
+    if commit:
+        session.commit()
+        session.refresh(com)
+    else:
+        session.flush()
     return com
 
 
@@ -268,6 +325,9 @@ def delete_comision(
 ) -> ValidationResult:
     """Borra una comisión. Bloqueado si tiene entries u horarios
     asociados — el usuario debe reasignarlos primero.
+
+    Si la comisión es de un plan, los pesos (``coef_asignacion``) de las
+    que quedan en la materia se reescalan para sumar 1 (H1).
     """
     res = ValidationResult(ok=True)
     com = session.get(ComisionDB, comision_id)
@@ -300,7 +360,16 @@ def delete_comision(
         )
         return res
 
+    plan_id, materia = com.plan_cursada_id, com.materia_codigo
     session.delete(com)
+    session.flush()
+    if plan_id is not None:
+        # H1: cerrar una comisión del plan no puede dejar la demanda de la
+        # materia partida; las que quedan vuelven a sumar 1.
+        restantes = _comisiones_de_materia_en_plan(session, plan_id, materia)
+        _ajustar_pesos_a_uno(restantes)
+        for c in restantes:
+            session.add(c)
     session.commit()
     return res
 
@@ -362,32 +431,22 @@ def get_or_create_comision_by_numero(
     materia_codigo: str,
     numero: int,
     *,
-    schedule_id: Optional[str] = None,
-    plan_cursada_id: Optional[str] = None,
+    schedule_id: str,
 ) -> ComisionDB:
-    """Busca una comisión con ese ``numero`` en el scope
-    (cronograma o plan) y la crea con defaults si no existe.
+    """Busca la comisión de un cronograma con ese ``numero`` y la crea con
+    defaults si no existe.
 
-    Sirve para flujos legacy y para autoderivación en preview.
+    Sirve para flujos legacy y para autoderivación en preview. Las comisiones
+    de un plan se crean con ``agregar_comision_a_plan`` (renormaliza pesos).
     """
-    query = select(ComisionDB).where(
-        ComisionDB.materia_codigo == materia_codigo,
-    ).where(ComisionDB.numero == numero)
-    if schedule_id is not None:
-        query = query.where(ComisionDB.schedule_id == schedule_id)
-    elif plan_cursada_id is not None:
-        query = query.where(ComisionDB.plan_cursada_id == plan_cursada_id)
-    else:
-        raise ValueError("Debe especificar schedule_id o plan_cursada_id.")
-    existente = session.exec(query).first()
+    existente = session.exec(
+        select(ComisionDB)
+        .where(ComisionDB.materia_codigo == materia_codigo)
+        .where(ComisionDB.numero == numero)
+        .where(ComisionDB.schedule_id == schedule_id)
+    ).first()
     if existente is not None:
         return existente
-
-    if schedule_id is not None:
-        return create_comision_for_schedule(
-            session, schedule_id, materia_codigo, numero=numero,
-        )
-    assert plan_cursada_id is not None
-    return create_comision_for_plan(
-        session, plan_cursada_id, materia_codigo, numero=numero,
+    return create_comision_for_schedule(
+        session, schedule_id, materia_codigo, numero=numero,
     )

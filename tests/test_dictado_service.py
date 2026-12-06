@@ -20,6 +20,7 @@ from src.services.dictado_service import (
     get_skipped_materias_for_ciclo,
     promover_a_regla,
     sync_dictados_para_ciclo,
+    get_drift_summary,
     update_dictado,
 )
 
@@ -722,6 +723,21 @@ class TestUpdateDictado:
         assert updated is not None
         assert updated.virtual is True
 
+    def test_update_virtual_puede_volver_a_heredar(self, session, ciclo_1c, materias):
+        """D-034: `virtual=None` es 'Heredar' y tiene que persistirse."""
+        create_dictados_for_ciclo(session, "2025-1C")
+        d = get_dictados_for_ciclo(session, "2025-1C")[0]
+        update_dictado(session, d.id, virtual=True)
+        assert update_dictado(session, d.id, virtual=None).virtual is None
+        session.refresh(d)
+        assert d.virtual is None
+
+    def test_update_sin_virtual_no_toca_el_valor(self, session, ciclo_1c, materias):
+        create_dictados_for_ciclo(session, "2025-1C")
+        d = get_dictados_for_ciclo(session, "2025-1C")[0]
+        update_dictado(session, d.id, virtual=True)
+        assert update_dictado(session, d.id).virtual is True
+
     def test_update_nonexistent_returns_none(self, session):
         result = update_dictado(session, "nonexistent-id", virtual=True)
         assert result is None
@@ -769,19 +785,11 @@ class TestSyncDictadosParaCiclo:
         aparece en to_create."""
         ciclo, mat, _ = self._setup_ciclo_con_plan(session)
         # NO llamamos create_dictados_for_ciclo → dictado ausente.
-        sync = sync_dictados_para_ciclo(session, ciclo.id, apply=False)
+        sync = sync_dictados_para_ciclo(session, ciclo.id)
         assert len(sync.to_create) == 1
         assert sync.to_create[0]["materia_codigo"] == "SC01"
-        assert sync.applied is False
-        # No se creo nada (apply=False).
+        # Es sólo lectura: no se creo nada.
         assert len(get_dictados_for_ciclo(session, ciclo.id)) == 0
-
-    def test_apply_crea_faltantes(self, session):
-        """apply=True crea los dictados de to_create."""
-        ciclo, mat, _ = self._setup_ciclo_con_plan(session)
-        sync = sync_dictados_para_ciclo(session, ciclo.id, apply=True)
-        assert sync.applied is True
-        assert len(get_dictados_for_ciclo(session, ciclo.id)) == 1
 
     def test_to_delete_dictado_huerfano(self, session):
         """Dictado existe pero la materia no esta en ningun plan del
@@ -799,28 +807,13 @@ class TestSyncDictadosParaCiclo:
         session.delete(pe)
         session.commit()
 
-        sync = sync_dictados_para_ciclo(session, ciclo.id, apply=False)
+        sync = sync_dictados_para_ciclo(session, ciclo.id)
         assert len(sync.to_delete) == 1
         assert sync.to_delete[0]["materia_codigo"] == "SC01"
 
-    def test_apply_borra_huerfanos(self, session):
-        """apply=True borra los dictados de to_delete."""
-        ciclo, _, _ = self._setup_ciclo_con_plan(session)
-        create_dictados_for_ciclo(session, ciclo.id)
-        pe = session.exec(
-            select(PlanEstudioDB).where(
-                PlanEstudioDB.materia_codigo == "SC01",
-            )
-        ).first()
-        session.delete(pe)
-        session.commit()
-
-        sync_dictados_para_ciclo(session, ciclo.id, apply=True)
-        assert len(get_dictados_for_ciclo(session, ciclo.id)) == 0
-
     def test_rule_says_skip_but_exists_no_se_borra(self, session):
         """Dictado existe pero la regla dice skippear → aparece en
-        rule_says_skip_but_exists y NO se borra en apply."""
+        rule_says_skip_but_exists y NO se borra."""
         # Ciclo 1C con materia de 2C (cuatri opuesto) y carrera que no
         # dicta recursado. La regla dice skippear pero el dictado existe.
         ciclo, mat, carrera = self._setup_ciclo_con_plan(
@@ -833,8 +826,8 @@ class TestSyncDictadosParaCiclo:
         create_dictado_for_materia(session, ciclo.id, mat.codigo)
         assert len(get_dictados_for_ciclo(session, ciclo.id)) == 1
 
-        sync = sync_dictados_para_ciclo(session, ciclo.id, apply=True)
-        # No lo borro (no aparece en to_delete).
+        sync = sync_dictados_para_ciclo(session, ciclo.id)
+        # No es huérfano (no aparece en to_delete).
         assert len(sync.to_delete) == 0
         assert len(sync.rule_says_skip_but_exists) == 1
         # El dictado sigue existiendo.
@@ -982,3 +975,48 @@ class TestBorrarDictadoDeCiclo:
         ciclo = self._setup_ciclo_con_dictado(session)
         result = borrar_dictado_de_ciclo(session, ciclo.id, "NOEXISTE")
         assert result is False
+
+
+
+class TestExcepcionesUnaSolaDefinicion:
+    """D-053 (V2): una sola cuenta de excepciones = Recursado + modalidad,
+    contando una vez cada dictado."""
+
+    def _ciclo(self, session):
+        return TestSyncDictadosParaCiclo()._setup_ciclo_con_plan(session)
+
+    def test_modalidad_distinta_a_la_materia_es_excepcion(self, session):
+        ciclo, mat, _ = self._ciclo(session)
+        d = create_dictado_for_materia(session, ciclo.id, mat.codigo)
+        d.virtual = True  # la materia es presencial
+        session.add(d)
+        session.commit()
+        sync = sync_dictados_para_ciclo(session, ciclo.id)
+        assert sync.excepciones_modalidad == [mat.codigo]
+        drift = get_drift_summary(session, ciclo.id)
+        assert drift.n_excepciones == 1 and not drift.is_clean
+        assert drift.coincide_con_plan
+
+    def test_heredar_o_igual_a_la_materia_no_es_excepcion(self, session):
+        ciclo, mat, _ = self._ciclo(session)
+        d = create_dictado_for_materia(session, ciclo.id, mat.codigo)
+        d.virtual = False  # igual a la materia (presencial)
+        session.add(d)
+        session.commit()
+        drift = get_drift_summary(session, ciclo.id)
+        assert drift.n_excepciones == 0 and drift.is_clean
+
+    def test_un_dictado_con_las_dos_clases_cuenta_una_vez(self, session):
+        ciclo, mat, carrera = TestSyncDictadosParaCiclo()._setup_ciclo_con_plan(
+            session, cuatri_mat="2C",
+        )
+        carrera.dicta_recursado = False
+        session.add(carrera)
+        d = create_dictado_for_materia(session, ciclo.id, mat.codigo)
+        d.virtual = True
+        session.add(d)
+        session.commit()
+        drift = get_drift_summary(session, ciclo.id)
+        assert len(drift.rule_says_skip_but_exists) == 1
+        assert drift.excepciones_modalidad == [mat.codigo]
+        assert drift.n_excepciones == 1

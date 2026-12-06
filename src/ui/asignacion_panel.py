@@ -628,7 +628,6 @@ def _cargar_defaults_desde_ultima_corrida(
             "lambda_under": last_run.lambda_under,
             "tol_over": last_run.tol_over,
             "tol_under": last_run.tol_under,
-            "activar_alpha": last_run.activar_alpha,
             "respetar_ediciones_manuales":
                 last_run.respetar_ediciones_manuales,
             "timeout_seconds": last_run.timeout_seconds,
@@ -650,8 +649,6 @@ def _cargar_defaults_desde_ultima_corrida(
             f"{key_ns}_forzar_misma_sede":
                 bool(ra.get("forzar_misma_sede_por_comision", False)),
             f"{key_ns}_strict_r5": bool(ra.get("strict_r5", True)),
-            f"{key_ns}_activar_alpha":
-                bool(ra.get("activar_alpha", False)),
             f"{key_ns}_respetar": bool(
                 ra.get("respetar_ediciones_manuales", True)
             ),
@@ -745,7 +742,7 @@ def _render_config_form(
                 | R2 · Tipo compatible | Teórica → aulas teóricas/anfiteatros; laboratorio → labs de la lista de compatibles de la materia. | 🏛️ **Aulas** → tipo del aula y "Materias que usan este laboratorio". |
                 | R3 · Sin doble booking | Dos horarios simultáneos no comparten aula. | 📅 Cronogramas (la simultaneidad se deriva). |
                 | R4 · Horas teoría/lab | La comisión cumple las horas declaradas. | 📚 **Materias** → horas de teoría y de laboratorio. |
-                | R8 · Sedes admisibles | Sólo aulas de sedes habilitadas para la materia. | 🎓 **Carreras** → sedes habilitadas · 🏛️ Aulas → **Sedes** → default de comunes · Cronogramas → override por comisión. |
+                | R8 · Sedes admisibles | Sólo aulas de sedes habilitadas para la materia. | 📚 **Materias** → 📦 **Grupos de materias** (sedes admisibles de cada grupo). |
                 | R9 · Pins manuales | Se respetan aulas fijadas a mano. | Toggle abajo + edición manual en el panel de horarios. |
                 | R11 · Sedes consecutivas | Horarios contiguos de la misma comisión con gap corto quedan en la misma sede. | Parámetro `Margen mínimo entre sedes` de este panel. |
 
@@ -755,13 +752,13 @@ def _render_config_form(
                 |---|---|---|
                 | Ajuste al forecast (over) | Aulas que no rebalsan. | `Peso de sobre-ocupación (λ over)`. |
                 | Ajuste al forecast (under) | Aulas ajustadas al forecast. | `Peso de sub-utilización (λ under)`. |
-                | Sede preferida (R10) | Sede del lab si hay lab; si no, sede de la carrera. | `Peso de preferencia de sede (λ sede)`. |
+                | Sede preferida (R10) | Sede del lab si hay lab; si no, la sede preferida del grupo de la materia. | `Peso de preferencia de sede (λ sede)`. |
 
                 **Regla rápida de troubleshooting**
 
                 - "Este horario no encuentra aula" → revisar R2/R8:
-                  faltan labs compatibles o la carrera no tiene sedes
-                  habilitadas con aulas del tipo correcto.
+                  faltan labs compatibles o el grupo de la materia no
+                  tiene sedes admisibles con aulas del tipo correcto.
                 - "Este horario está en otra sede que la que esperaba"
                   → la preferida se saturó. Ajustar `λ sede` (subir)
                   o revisar capacidad del catálogo.
@@ -976,20 +973,6 @@ def _render_config_form(
             # no se ofrece en la interfaz y la corrida siempre lo deja
             # en 0. Ver LPConfig.lambda_intersede.
 
-            activar_alpha = st.toggle(
-                "Redistribuir pesos entre comisiones (experimental)",
-                value=False,
-                help=(
-                    "Permite que la asignación redistribuya el peso "
-                    "relativo de las comisiones del mismo dictado "
-                    "para mejorar el ajuste a la capacidad "
-                    "disponible. Los pesos propuestos se muestran "
-                    "como diferencia y se aplican sólo si los "
-                    "confirmás."
-                ),
-                key=f"{key_ns}_activar_alpha",
-            )
-
         submitted = st.form_submit_button("🚀 Asignar aulas", type="primary")
 
     if not submitted:
@@ -1006,7 +989,6 @@ def _render_config_form(
         strict_r5=bool(strict_r5),
         timeout_seconds=int(timeout),
         respetar_ediciones_manuales=bool(respetar),
-        activar_alpha=bool(activar_alpha),
         forzar_misma_sede_por_comision=bool(forzar_misma_sede),
         modos_por_grupo=modos_por_grupo,
         fecha_desde=fecha_desde,
@@ -1151,6 +1133,8 @@ def _render_summary(run: LPRunDB) -> None:
         "timeout": "se agotó el tiempo",
         "error": "hubo un error",
     }.get(run.status, run.status)
+    if _aviso_sin_prueba_de_optimalidad(run) is not None:
+        _status_humano += " (tiempo máximo alcanzado: sin prueba de optimalidad)"
     st.markdown(
         f"**{status_emoji} Estado:** {_status_humano}  \n"
         f"**🕒 Corrida:** {run.run_at.strftime('%Y-%m-%d %H:%M')}"
@@ -1161,6 +1145,41 @@ def _render_summary(run: LPRunDB) -> None:
 
     if run.error_message:
         st.error(run.error_message)
+
+
+def _aviso_sin_prueba_de_optimalidad(run: LPRunDB) -> str | None:
+    """Aviso cuando la corrida cortó por tiempo con una solución factible.
+
+    CBC encontró una asignación y se aplicó, pero no llegó a probar que sea
+    la óptima. Las corridas viejas (sin el campo ``proved_optimal``) no
+    avisan.
+    """
+    import json
+    try:
+        details = json.loads(run.details_json or "{}")
+    except (TypeError, ValueError):
+        return None
+    veredicto = details.get("veredicto") or {}
+    if veredicto.get("proved_optimal") is False and run.status == "optimal":
+        return (
+            "⚠️ Se alcanzó el tiempo máximo de resolución: la asignación es "
+            "factible y quedó aplicada, pero sin prueba de optimalidad "
+            "(puede existir una mejor). Aumentá el tiempo máximo para "
+            "intentar probarla."
+        )
+    return None
+
+
+def _horarios_sin_aula_a_mostrar(veredicto: dict) -> list:
+    """Horarios que el veredicto puede listar como «sin aula».
+
+    Sólo una corrida ``optimal`` escribe aulas; con otro estado el plan
+    conserva las que tenía. Las corridas viejas guardaron igual la lista de
+    lo que faltaba en la solución, así que se filtra también al leer.
+    """
+    if veredicto.get("status") != "optimal":
+        return []
+    return veredicto.get("horarios_sin_asignar") or []
 
 
 def _render_veredicto(run: LPRunDB) -> None:
@@ -1179,6 +1198,9 @@ def _render_veredicto(run: LPRunDB) -> None:
         status = veredicto.get("status", "")
         if status == "optimal":
             st.success(resumen)
+            aviso = _aviso_sin_prueba_de_optimalidad(run)
+            if aviso:
+                st.warning(aviso)
         elif status.startswith("infeasible"):
             st.error(resumen)
         elif status == "timeout":
@@ -1209,8 +1231,8 @@ def _render_veredicto(run: LPRunDB) -> None:
                     st.caption(f"(+ {len(bloqueos) - 10} más)")
 
         # Horarios sin asignar (si LP corrió pero dejó horarios afuera).
-        sin_asig = veredicto.get("horarios_sin_asignar") or []
-        if sin_asig and status != "infeasible_estructural":
+        sin_asig = _horarios_sin_aula_a_mostrar(veredicto)
+        if sin_asig:
             with st.expander(
                 f"❓ {len(sin_asig)} horario(s) presenciales sin aula",
                 expanded=False,
@@ -1319,7 +1341,6 @@ def _render_veredicto(run: LPRunDB) -> None:
             "Tolerancia sobre-ocupación": run.tol_over,
             "Tolerancia sub-utilización": run.tol_under,
             "Respetar ediciones manuales": run.respetar_ediciones_manuales,
-            "Redistribuir pesos entre comisiones": run.activar_alpha,
             "Tiempo máximo de resolución (s)": run.timeout_seconds,
         })
 

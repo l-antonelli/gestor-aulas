@@ -41,7 +41,7 @@ from __future__ import annotations
 import uuid
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Literal, Optional
+from typing import Iterable, Literal, Optional
 
 from sqlmodel import Session, select
 
@@ -179,6 +179,7 @@ class ImportResult:
     - ``materias_ignoradas``: códigos que el usuario decidió omitir.
     - ``errors``: errores encontrados al commitear (por ejemplo,
       colisión de nombre de comisión no detectada en el preview).
+    - ``avisos``: advertencias que no frenan nada (ver el campo).
     """
     entries_creados: int = 0
     comisiones_creadas: int = 0
@@ -186,6 +187,9 @@ class ImportResult:
     comisiones_borradas: int = 0
     materias_ignoradas: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    # Avisos que no son errores (por ejemplo, configuración de una comisión
+    # que el archivo ya no trae). La vista previa los muestra como warnings.
+    avisos: list[str] = field(default_factory=list)
 
 
 # =============================================================================
@@ -440,7 +444,7 @@ def commit_import(
             # Nada previo — "reemplazar" no tiene sentido; se agrega.
             decision = "agregar"
 
-        attrs_previos: dict[str, dict] = {}
+        attrs_previos = _AtributosPrevios([])
         if decision == "reemplazar":
             if mp.materia_codigo not in _ya_reemplazadas:
                 attrs_previos = _borrar_entries_y_comisiones_de_materia(
@@ -455,27 +459,145 @@ def commit_import(
             session, schedule_id, mp, result,
             attrs_previos=attrs_previos,
         )
+        # Aviso (H2): una comisión con configuración manual que el archivo ya
+        # no trae se pierde; que no sea en silencio.
+        for a in attrs_previos.sin_entregar_con_configuracion():
+            result.avisos.append(
+                f"{mp.materia_codigo}: la comisión '{a['nombre']}' "
+                f"(código {a['numero']}) tenía carrera asignada o "
+                "descripción y no está en el archivo: esa configuración "
+                "se pierde."
+            )
+
+    # Red de seguridad (R1, D-041): tras aplicar el archivo, una materia no
+    # puede tener dos comisiones con el mismo número. Con la asignación de
+    # números de `_agregar_comisiones_nuevas` no debería pasar; si pasara,
+    # se deshace todo y se rechaza el archivo diciendo cuál.
+    _verificar_numeros_unicos(
+        session, schedule_id, preview,
+        materias_ignoradas=result.materias_ignoradas,
+    )
 
     session.commit()
     return result
 
 
+def _verificar_numeros_unicos(
+    session: Session, schedule_id: str, preview: "ImportPreview",
+    materias_ignoradas: Iterable[str] = (),
+) -> None:
+    """Levanta ``ValueError`` (después de deshacer lo aplicado) si en alguna
+    materia del preview quedaron dos comisiones con el mismo número.
+
+    Las materias en "ignorar" no se tocaron: un duplicado que ya venía de
+    antes en ellas no es culpa del archivo y no lo rechaza (C6).
+    """
+    materias = {mp.materia_codigo for mp in preview.materias} - set(
+        materias_ignoradas
+    )
+    if not materias:
+        return
+    session.flush()
+    por_numero: dict[tuple[str, int], list[str]] = {}
+    for c in session.exec(
+        select(ComisionDB)
+        .where(ComisionDB.schedule_id == schedule_id)
+        .where(ComisionDB.materia_codigo.in_(materias))  # type: ignore[attr-defined]
+    ).all():
+        por_numero.setdefault((c.materia_codigo, c.numero), []).append(c.nombre)
+    repetidos = {k: v for k, v in por_numero.items() if len(v) > 1}
+    if not repetidos:
+        return
+    session.rollback()
+    detalle = "; ".join(
+        f"materia {mat}: el código {num} quedaría en "
+        + " y ".join(f"'{n}'" for n in nombres)
+        for (mat, num), nombres in sorted(repetidos.items())
+    )
+    raise ValueError(
+        f"El archivo deja dos comisiones con el mismo código ({detalle}). "
+        "Declará `codigo_comision` en todas las filas de esa materia (o en "
+        "ninguna) y que cada código sea de una sola comisión. No se cambió nada."
+    )
+
+
+class _AtributosPrevios:
+    """Atributos manuales (cupo, descripción, peso, carrera) de las comisiones
+    que "reemplazar" acaba de borrar, para devolvérselos a las que se creen.
+
+    Se buscan primero **por nombre canónico** (``strip().lower()``; es la única
+    clave cuando el archivo no trae código) y, si no hay coincidencia, **por
+    código** (``numero``, lo que declara la cátedra). Cada configuración se
+    entrega una sola vez. Hallazgo H2 de la auditoría de comisiones: antes
+    sólo se buscaba por nombre y un Excel con sólo códigos, o una comisión
+    renombrada, perdían la configuración en silencio. El orden (nombre y
+    después código) es la decisión D-041 tras la revisión independiente.
+    """
+
+    def __init__(self, atributos: list[dict]):
+        self._pendientes = list(atributos)
+
+    def __bool__(self) -> bool:
+        return bool(self._pendientes)
+
+    def _quitar(self, a: dict) -> dict:
+        self._pendientes.remove(a)
+        return a
+
+    def asignar(self, comisiones_nuevas) -> list[tuple[Optional[dict], str]]:
+        """Empareja las comisiones del archivo con las viejas (D-041 y ronda 2).
+
+        Orden, para TODAS las del archivo en cada paso: (1) coinciden código Y
+        nombre; (2) por nombre; (3) por código, sólo con las viejas que
+        quedaron sin pareja (o sea, cuyo nombre no está en el archivo). Cada
+        comisión vieja se entrega una sola vez. Devuelve, por posición en el
+        archivo, ``(atributos o None, vía)`` con vía ``"codigo+nombre"``,
+        ``"nombre"``, ``"codigo"`` o ``""``.
+        """
+        pares: list[tuple[Optional[dict], str]] = [(None, "")] * len(comisiones_nuevas)
+        pendientes_idx = list(range(len(comisiones_nuevas)))
+
+        def _paso(via: str, coincide) -> None:
+            for i in list(pendientes_idx):
+                c = comisiones_nuevas[i]
+                for a in self._pendientes:
+                    if coincide(a, c):
+                        pares[i] = (self._quitar(a), via)
+                        pendientes_idx.remove(i)
+                        break
+
+        _paso("codigo+nombre", lambda a, c: (
+            c.codigo is not None and a["numero"] == c.codigo
+            and a["canon"] == c.nombre_canonico
+        ))
+        _paso("nombre", lambda a, c: a["canon"] == c.nombre_canonico)
+        _paso("codigo", lambda a, c: (
+            c.codigo is not None and a["numero"] == c.codigo
+        ))
+        return pares
+
+    def sin_entregar_con_configuracion(self) -> list[dict]:
+        """Las que quedaron sin comisión del archivo y tenían algo configurado
+        a mano (distinto de lo que se crea por defecto)."""
+        return [a for a in self._pendientes if a["configurada"]]
+
+
 def _borrar_entries_y_comisiones_de_materia(
     session: Session, schedule_id: str, materia_codigo: str,
     result: ImportResult,
-) -> dict[str, dict]:
+) -> "_AtributosPrevios":
     """Borra todas las entries y comisiones de una materia en un cronograma.
 
-    Devuelve una instantánea ``{nombre_canónico: atributos}`` de las
-    comisiones borradas (``cupo``, ``descripcion``, ``coef_asignacion``,
-    ``carrera_asignada``, ``numero``) para que el caller pueda
-    restituirlos en las comisiones homónimas que cree después.
+    Devuelve una instantánea de las comisiones borradas (``cupo``,
+    ``descripcion``, ``coef_asignacion``, ``carrera_asignada``, ``numero``)
+    para que el caller pueda restituirlos en las comisiones que cree
+    después: por nombre y, si no coincide, por código (``_AtributosPrevios``).
 
     Fix auditoría H1 (2026-09-23): antes el modo "reemplazar" borraba
     la ``ComisionDB`` y la recreaba desde cero con los defaults del
     catálogo, destruyendo la configuración manual del usuario (en
-    particular ``carrera_asignada``, el override de sede del LP,
-    RF-LP-15) — y el toast lo reportaba como "sin cambio" porque el
+    particular ``carrera_asignada``, la etiqueta de carrera de la
+    comisión, RF-LP-15) — y el toast lo reportaba como "sin cambio" porque el
     fingerprint de entries no mira atributos de comisión.
     """
     entries = list(session.exec(
@@ -490,19 +612,26 @@ def _borrar_entries_y_comisiones_de_materia(
     coms = list_comisiones_for_schedule_materia(
         session, schedule_id, materia_codigo,
     )
-    attrs_previos: dict[str, dict] = {}
+    atributos: list[dict] = []
     for c in coms:
-        attrs_previos[(c.nombre or "").strip().lower()] = {
+        atributos.append({
+            "canon": (c.nombre or "").strip().lower(),
+            "nombre": c.nombre,
             "cupo": c.cupo,
             "descripcion": c.descripcion,
             "coef_asignacion": c.coef_asignacion,
             "carrera_asignada": c.carrera_asignada,
             "numero": c.numero,
-        }
+            # ¿hay algo puesto a mano que valga un aviso? Sólo la carrera
+            # asignada o la descripción: el peso (1.0 por defecto en el
+            # cronograma) y el cupo (0 o el de la materia) casi siempre
+            # difieren y avisarlos saltaba siempre (ronda 2, T2-B).
+            "configurada": bool(c.descripcion or c.carrera_asignada),
+        })
         session.delete(c)
     result.comisiones_borradas += len(coms)
     session.flush()
-    return attrs_previos
+    return _AtributosPrevios(atributos)
 
 
 def _agregar_comisiones_nuevas(
@@ -510,7 +639,7 @@ def _agregar_comisiones_nuevas(
     schedule_id: str,
     mp: "MateriaEnPreview",
     result: ImportResult,
-    attrs_previos: dict[str, dict] | None = None,
+    attrs_previos: "_AtributosPrevios | None" = None,
 ) -> None:
     """Crea las comisiones + entries nuevas de una materia.
 
@@ -518,13 +647,15 @@ def _agregar_comisiones_nuevas(
       la comisión del archivo se rechaza (unicidad) y el error se
       acumula en ``result.errors``. Con "reemplazar" recién aplicado no
       hay colisiones posibles porque se acaba de borrar todo.
-    - ``attrs_previos`` (fix H1, 2026-09-23): instantánea de atributos
-      de las comisiones que el modo "reemplazar" acaba de borrar. Si el
-      nombre canónico coincide, se restituyen ``cupo``, ``descripcion``,
-      ``coef_asignacion``, ``carrera_asignada`` y ``numero`` — el
-      archivo de horarios no trae esos campos y no puede reponerlos.
+    - ``attrs_previos`` (fix H1, 2026-09-23; H2, 2026-12-05): instantánea
+      de atributos de las comisiones que el modo "reemplazar" acaba de
+      borrar. Se emparejan (código y nombre; si no, nombre; si no, código si
+      el nombre que tenía ese código no está en el archivo) y se
+      restituyen ``cupo``, ``descripcion``, ``coef_asignacion``,
+      ``carrera_asignada`` y ``numero`` — el archivo de horarios no trae
+      esos campos y no puede reponerlos.
     """
-    attrs_previos = attrs_previos or {}
+    attrs_previos = attrs_previos or _AtributosPrevios([])
     # Nombres canónicos ya usados (comisiones que sobrevivieron).
     coms_actuales = list_comisiones_for_schedule_materia(
         session, schedule_id, mp.materia_codigo,
@@ -540,7 +671,22 @@ def _agregar_comisiones_nuevas(
         c.numero: (c.nombre or "") for c in coms_actuales
     }
 
-    for com_new in mp.comisiones_nuevas:
+    pares_previos = attrs_previos.asignar(mp.comisiones_nuevas)
+    # Números que el archivo declara para sus comisiones (y los de las que ya
+    # había): una comisión sin código no puede ocupar ninguno de ellos, ni
+    # recuperando el que tenía ni autoderivándose, sin importar el orden de
+    # las filas (ronda 2, R1 forma nueva).
+    ocupados: set[int] = set(numeros_actuales) | {
+        c.codigo for c in mp.comisiones_nuevas if c.codigo is not None
+    }
+
+    def _numero_libre() -> int:
+        n = 1
+        while n in ocupados:
+            n += 1
+        return n
+
+    for idx_new, com_new in enumerate(mp.comisiones_nuevas):
         canon = com_new.nombre_canonico
         if canon in nombres_actuales_canon:
             result.errors.append(
@@ -562,12 +708,23 @@ def _agregar_comisiones_nuevas(
             )
             continue
 
-        _prev = attrs_previos.get(canon)
-        # Número: el código declarado en el archivo manda; sino el
-        # número previo restituido por "reemplazar"; sino autoderivar.
+        _prev, _via = pares_previos[idx_new]
+        # Número: el código declarado en el archivo manda; sin código, el
+        # número previo si nadie más lo ocupa; si no, el primero libre.
         _numero = com_new.codigo
-        if _numero is None and _prev:
-            _numero = _prev["numero"]
+        if _numero is None:
+            if _prev and _prev["numero"] not in ocupados:
+                _numero = _prev["numero"]
+            else:
+                _numero = _numero_libre()
+            ocupados.add(_numero)
+        if _prev is not None and _via == "codigo" and _prev["configurada"]:
+            # T2-A: la configuración pasó a una comisión con otro nombre.
+            result.avisos.append(
+                f"{mp.materia_codigo}: la carrera asignada o la descripción "
+                f"de '{_prev['nombre']}' pasó a '{com_new.nombre_comision}' "
+                f"por el código {_prev['numero']}."
+            )
         com_db = create_comision_for_schedule(
             session, schedule_id, mp.materia_codigo,
             nombre=com_new.nombre_comision,
@@ -826,6 +983,7 @@ def crear_shadow_import(
     # descartarlos en silencio.
     for _err in _commit_res.errors:
         preview.warnings.append(f"Al aplicar sobre el preview: {_err}")
+    preview.warnings.extend(_commit_res.avisos)
 
     # Plantilla completa (fix revisión 2026-09-30): el archivo es la
     # foto entera del cronograma, así que una materia del destino que

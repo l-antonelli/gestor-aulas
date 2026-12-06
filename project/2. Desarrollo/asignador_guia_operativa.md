@@ -35,10 +35,8 @@ Cerrada la grilla horaria del cuatrimestre — es decir, definidos
 los `HorarioDB` que van a dictarse y a qué comisión pertenecen — el
 asignador decide **a qué aula va cada horario semanal presencial**.
 Adicionalmente, cuando el cronograma no predetermina si un horario
-es teoría o laboratorio, el asignador también lo resuelve, y si el
-operador lo pide puede redistribuir los inscriptos esperados entre
-comisiones de un mismo dictado. Todo esto se decide en simultáneo
-resolviendo un **programa lineal entero** con el resolutor CBC.
+es teoría o laboratorio, el asignador también lo resuelve. Todo esto
+se decide en simultáneo resolviendo un **programa lineal entero** con el resolutor CBC.
 
 ### 1.1 Lo que decide
 
@@ -150,7 +148,6 @@ prioridad — a usar con criterio.
 |---|---|---|
 | **Estricto R4 (`strict_r5`)** | On | Valida horas de teoría y horas de laboratorio por separado (ver R4 en el planteo). Con Off, sólo valida laboratorio (modo legacy). |
 | **Respetar ediciones manuales** | On | Fija como restricción dura las aulas marcadas manualmente. Con Off, el LP reasigna libremente incluso las aulas con pin manual (§ 6). |
-| **Redistribuir inscriptos entre comisiones (`activar_alpha`)** | Off | Activa R7: variables `α[k]` que reasignan la matrícula entre comisiones del mismo dictado. Experimental. |
 | **Peso intersede blanda (`λ_intersede`)** | 0 | **No implementado.** No se muestra en la interfaz y la corrida siempre lo deja en 0. Reservado para una variante blanda de R11. |
 
 ### 2.5 Botones
@@ -356,7 +353,7 @@ hay ambigüedades costosas de resolver.
 El veredicto siempre incluye un expander **"🔧 Restricciones
 activas"** con los valores concretos que se usaron en la corrida:
 `λ_over`, `λ_under`, `λ_sede_pref`, `margen_min_intersede_minutos`,
-`strict_r5`, `respetar_ediciones_manuales`, `activar_alpha`,
+`strict_r5`, `respetar_ediciones_manuales`,
 `forzar_misma_sede_por_comision` y los modos por grupo. Esto es
 crítico para:
 
@@ -699,7 +696,7 @@ Cada corrida se persiste como un registro `LPRunDB` con:
   (`run_at`), fecha desde propagación (`fecha_desde`).
 - Copia de todos los parámetros de la config (`lambda_over`,
   `lambda_under`, `tol_over`, `tol_under`, `timeout_seconds`,
-  `respetar_ediciones_manuales`, `activar_alpha`, `lambda_sede_pref`,
+  `respetar_ediciones_manuales`, `lambda_sede_pref`,
   `margen_min_intersede_minutos`, `strict_r5`,
   `forzar_misma_sede_por_comision`).
 - Resultado agregado: `status`, `objective_value`, cantidad de

@@ -1361,7 +1361,6 @@ def _render_dictado_action_selector(
                     )
             for _k in invalidate_cache_keys:
                 st.session_state.pop(_k, None)
-            st.session_state["dict_resync_pending"] = True
             st.session_state[pending_revalidate_key] = True
             if marcar_virtual:
                 _msg = f"{_n} dictado(s) activado(s) como virtual(es)."
@@ -1399,7 +1398,6 @@ def _render_dictado_action_selector(
                             n_borrados += 1
             for _k in invalidate_cache_keys:
                 st.session_state.pop(_k, None)
-            st.session_state["dict_resync_pending"] = True
             st.session_state[pending_revalidate_key] = True
             st.toast(f"{n_borrados} dictado(s) borrado(s) del ciclo.")
             st.rerun()

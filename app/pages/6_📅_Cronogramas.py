@@ -631,16 +631,56 @@ with tab_lista:
                     st.markdown("**🗑️ Eliminar cronograma**")
                     st.warning(
                         "Esta acción es irreversible. Se borran también "
-                        "todas las entradas y validaciones asociadas."
+                        "todas las entradas, comisiones y validaciones "
+                        "asociadas."
                     )
-                    if st.button(
-                        "Eliminar", key=f"del_{s.id}", type="primary",
-                        width="stretch",
-                    ):
-                        with next(get_session()) as session:
-                            delete_schedule(session, s.id)
-                        st.success("Cronograma eliminado")
-                        st.rerun()
+                    _del_ok_key = f"del_confirm_{s.id}"
+                    if not st.session_state.get(_del_ok_key):
+                        if st.button(
+                            "Eliminar", key=f"del_{s.id}", type="primary",
+                            width="stretch",
+                        ):
+                            st.session_state[_del_ok_key] = True
+                            st.rerun()
+                    else:
+                        from src.services.schedule_service import (
+                            contar_planes_de_cronograma,
+                        )
+                        with next(get_session()) as _cs:
+                            _n_planes = contar_planes_de_cronograma(_cs, s.id)
+                        if _n_planes:
+                            st.error(
+                                f"De este cronograma salieron **{_n_planes} "
+                                f"plan(es) de cursada**. Los planes **no se "
+                                f"borran**: quedan con su propia copia de "
+                                f"comisiones y horarios, y Cursada va a "
+                                f"mostrar \"cronograma borrado\" como su "
+                                f"origen."
+                            )
+                        else:
+                            st.info(
+                                "Ningún plan de cursada salió de este "
+                                "cronograma."
+                            )
+                        _c_ok, _c_no = st.columns(2)
+                        with _c_ok:
+                            if st.button(
+                                "Confirmar eliminación",
+                                key=f"del_ok_{s.id}", type="primary",
+                                width="stretch",
+                            ):
+                                with next(get_session()) as session:
+                                    delete_schedule(session, s.id)
+                                st.session_state.pop(_del_ok_key, None)
+                                st.success("Cronograma eliminado")
+                                st.rerun()
+                        with _c_no:
+                            if st.button(
+                                "Cancelar", key=f"del_no_{s.id}",
+                                width="stretch",
+                            ):
+                                st.session_state.pop(_del_ok_key, None)
+                                st.rerun()
 
 
 # =============================================================================

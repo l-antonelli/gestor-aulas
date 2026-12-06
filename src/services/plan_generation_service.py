@@ -16,6 +16,7 @@ from src.database.models import (
     PlanEstudioDB, CicloPlanVersionDB, DictadoDB, IgnoredConflictDB,
 )
 from src.database.crud import schedule_crud, planificacion_crud, materia_crud
+from src.services.comision_service import numeros_para_n_comisiones
 from src.services.horario_loading_service import (
     derive_comision_count,
     normalizar_tipo_virtual,
@@ -147,9 +148,13 @@ def _derive_comisiones(
     pre_assigned_max = max(pre_assigned_vals) if pre_assigned_vals else 0
     all_pre_assigned = len(pre_assigned_vals) == len(entries) and pre_assigned_max > 0
 
+    # H4: la cantidad de comisiones es cuántos números distintos hay, no el
+    # mayor (la cátedra puede numerar 101 y 102, o dejar un hueco).
+    n_pre_assigned = len(set(pre_assigned_vals))
+
     if all_pre_assigned:
         # All entries have explicit comision — trust the user's assignment
-        n_comisiones = pre_assigned_max
+        n_comisiones = n_pre_assigned
         flag = "exact"
         flag_detail = (
             f"Comisiones pre-asignadas en el cronograma: "
@@ -203,10 +208,10 @@ def _derive_comisiones(
             )
 
     # Ensure pre-assigned floor is respected (partial pre-assignment)
-    if pre_assigned_max > n_comisiones:
-        n_comisiones = pre_assigned_max
+    if n_pre_assigned > n_comisiones:
+        n_comisiones = n_pre_assigned
         flag_detail += (
-            f" Ajustado a {pre_assigned_max} por comisiones pre-asignadas en el cronograma."
+            f" Ajustado a {n_pre_assigned} por comisiones pre-asignadas en el cronograma."
         )
 
     # Rule 4: constraint — parallel classes require at least that many comisiones
@@ -236,6 +241,13 @@ def _assign_entries_to_comisiones(
     los que no, se distribuyen balanceando horas.
     """
     entry_numero_map = entry_numero_map or {}
+    # Números de comisión disponibles: los que el cronograma ya usa (aunque
+    # sean 101 y 102 o tengan un hueco) y, si faltan, los libres más chicos.
+    numeros = numeros_para_n_comisiones(
+        {n for n in (entry_numero_map.get(e.id) for e in entries)
+         if n is not None and n >= 1},
+        n_comisiones,
+    )
     dia_order = {"Lunes": 0, "Martes": 1, "Miércoles": 2,
                  "Jueves": 3, "Viernes": 4, "Sábado": 5, "Domingo": 6}
     sorted_entries = sorted(
@@ -246,11 +258,11 @@ def _assign_entries_to_comisiones(
     # Separate entries with and without pre-assigned comision
     pre_assigned: dict[str, int] = {}
     needs_assignment: list[ScheduleEntryDB] = []
-    com_hours: dict[int, float] = {c: 0.0 for c in range(1, n_comisiones + 1)}
+    com_hours: dict[int, float] = {c: 0.0 for c in numeros}
 
     for e in sorted_entries:
         prev_num = entry_numero_map.get(e.id)
-        if prev_num is not None and 1 <= prev_num <= n_comisiones:
+        if prev_num is not None and prev_num in com_hours:
             pre_assigned[e.id] = prev_num
             com_hours[prev_num] += _calc_entry_hours(e.hora_inicio, e.hora_fin)
         else:
@@ -273,7 +285,7 @@ def _assign_entries_to_comisiones(
                 # Parallel entries: assign each to a different comision,
                 # preferring those with fewest accumulated hours.
                 available = sorted(
-                    range(1, n_comisiones + 1),
+                    numeros,
                     key=lambda c: com_hours[c],
                 )
                 for i, entry in enumerate(group):
@@ -282,7 +294,7 @@ def _assign_entries_to_comisiones(
                     com_hours[com_num] += dur
             else:
                 com_num = min(
-                    range(1, n_comisiones + 1),
+                    numeros,
                     key=lambda c: com_hours[c],
                 )
                 pre_assigned[group[0].id] = com_num
@@ -484,7 +496,7 @@ def generate_plan_from_preview(
                 cupo=(template.cupo if template else cupo),
                 descripcion=(template.descripcion if template else ""),
                 coef_asignacion=coef_uniforme,
-                # Heredar override de sede del template si corresponde.
+                # Heredar la etiqueta de carrera del template si corresponde.
                 carrera_asignada=(
                     template.carrera_asignada if template else None
                 ),

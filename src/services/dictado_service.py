@@ -60,31 +60,53 @@ class DriftSummary:
     to_create: list[dict] = field(default_factory=list)
     to_delete: list[dict] = field(default_factory=list)
     rule_says_skip_but_exists: list[dict] = field(default_factory=list)
+    # Códigos de materia cuyo dictado fuerza una modalidad distinta a la de
+    # la materia (la otra clase de excepción 🔶).
+    excepciones_modalidad: list[str] = field(default_factory=list)
+
+    @property
+    def codigos_con_excepcion(self) -> set[str]:
+        """Materias cuyo dictado tiene alguna excepción 🔶 (Recursado o
+        modalidad). Es LA definición de excepción: la usa toda la pantalla."""
+        return (
+            {it["materia_codigo"] for it in self.rule_says_skip_but_exists}
+            | set(self.excepciones_modalidad)
+        )
+
+    @property
+    def n_excepciones(self) -> int:
+        """Cantidad de dictados con alguna excepción 🔶 (uno con las dos
+        clases cuenta una vez)."""
+        return len(self.codigos_con_excepcion)
 
     @property
     def n_total(self) -> int:
-        return (
-            len(self.to_create)
-            + len(self.to_delete)
-            + len(self.rule_says_skip_but_exists)
-        )
+        return len(self.to_create) + len(self.to_delete) + self.n_excepciones
 
     @property
     def is_clean(self) -> bool:
         return self.n_total == 0
+
+    @property
+    def coincide_con_plan(self) -> bool:
+        """True si no faltan ni sobran dictados. Las excepciones 🔶
+        (`rule_says_skip_but_exists`) son decisiones deliberadas: se muestran
+        pero no cuentan como discrepancia."""
+        return not self.to_create and not self.to_delete
 
 
 @dataclass
 class SyncResult:
     """Resultado de `sync_dictados_para_ciclo`.
 
-    Contiene el mismo diff que `DriftSummary` mas metadata de la
-    operacion. Si `apply=False`, `applied=False` y nada se persistio.
+    Contiene el mismo diff que `DriftSummary`. Es sólo lectura: crear y
+    borrar dictados lo hacen `create_dictados_for_ciclo` y
+    `borrar_dictado_de_ciclo`.
     """
     to_create: list[dict] = field(default_factory=list)
     to_delete: list[dict] = field(default_factory=list)
     rule_says_skip_but_exists: list[dict] = field(default_factory=list)
-    applied: bool = False
+    excepciones_modalidad: list[str] = field(default_factory=list)
 
     @property
     def n_changes(self) -> int:
@@ -439,6 +461,16 @@ def _build_dictado_item(
     anio_plan = entries[0].anio_plan if entries else None
     cuatri_plan = entries[0].cuatrimestre_plan if entries else None
     razon = _razon_para_dictado(session, materia, ciclo, plan_version_ids)
+    omitir_sin_efecto = None
+    if materia.periodo != "cuatrimestral":
+        omitir_sin_efecto = (
+            "Es una materia anual: la regla de recursado nunca la omite."
+        )
+    elif len(carrera_codigos) > 1:
+        omitir_sin_efecto = (
+            "Es compartida por varias carreras: la regla de recursado "
+            "nunca omite materias compartidas."
+        )
     return {
         "dictado_id": dictado.id if dictado else None,
         "materia_codigo": materia.codigo,
@@ -453,29 +485,27 @@ def _build_dictado_item(
         "cuatrimestre_plan": cuatri_plan,
         "accion": accion,
         "razon": razon,
+        # Motivo por el que "Omitir en regla" no cambiaría nada (anual o
+        # compartida); None si omitir sí tiene efecto en algún ciclo.
+        "omitir_sin_efecto": omitir_sin_efecto,
     }
 
 
 def sync_dictados_para_ciclo(
     session: Session,
     ciclo_id: str,
-    apply: bool = False,
 ) -> SyncResult:
-    """Sincroniza el set de dictados del ciclo con el plan + reglas
-    vigentes. Semantica nueva: los dictados existen (se dictan) o no
-    existen (no se dictan).
+    """Compara el set de dictados del ciclo con el plan + reglas
+    vigentes (sólo lectura). Semantica nueva: los dictados existen (se
+    dictan) o no existen (no se dictan).
 
     Diff que computa:
     - `to_create`: materias del plan sin dictado en el ciclo y cuya
-      regla de recursado dice que deberian existir. `apply=True` los
-      crea.
+      regla de recursado dice que deberian existir.
     - `to_delete`: dictados huerfanos (su materia ya NO esta en ningun
-      plan del ciclo). `apply=True` los borra.
+      plan del ciclo).
     - `rule_says_skip_but_exists`: dictados existentes cuya regla dice
-      que NO deberian existir (override implicito del usuario). NUNCA
-      se borran automaticamente; siempre se listan para revisar.
-
-    Si ``apply=False`` solo devuelve el diff (preview).
+      que NO deberian existir (excepcion 🔶 deliberada del usuario).
     """
     result = SyncResult()
 
@@ -531,6 +561,8 @@ def sync_dictados_para_ciclo(
                 session, d, materia, plan_version_ids, ciclo, "delete",
             ))
             continue
+        if d.virtual is not None and d.virtual != bool(materia.virtual):
+            result.excepciones_modalidad.append(d.materia_codigo)
         if materia.periodo == "cuatrimestral" and _should_skip_for_recursado(
             session, materia, ciclo, plan_version_ids,
         ):
@@ -538,38 +570,6 @@ def sync_dictados_para_ciclo(
                 session, d, materia, plan_version_ids, ciclo,
                 "keep_but_rule_says_skip",
             ))
-
-    if apply:
-        # Crear los faltantes.
-        for item in result.to_create:
-            create_dictado_for_materia(
-                session, ciclo_id, item["materia_codigo"],
-            )
-        # Borrar los huerfanos.
-        for item in result.to_delete:
-            d_id = item["dictado_id"]
-            if d_id is None:
-                continue
-            # Borrar el bridge primero (FK).
-            bridges = list(session.exec(
-                select(DictadoCicloDB).where(
-                    DictadoCicloDB.dictado_id == d_id,
-                )
-            ).all())
-            for b in bridges:
-                session.delete(b)
-            # Nullificar clases huerfanas.
-            from src.database.models import ClaseDB
-            for cl in session.exec(
-                select(ClaseDB).where(ClaseDB.dictado_id == d_id)
-            ).all():
-                cl.dictado_id = None
-                session.add(cl)
-            d = session.get(DictadoDB, d_id)
-            if d is not None:
-                session.delete(d)
-        session.commit()
-        result.applied = True
 
     return result
 
@@ -790,15 +790,16 @@ def get_drift_summary(session: Session, ciclo_id: str) -> DriftSummary:
     """Devuelve un diagnostico de divergencias del ciclo vs el plan +
     reglas vigentes.
 
-    Wrapper thin sobre `sync_dictados_para_ciclo(apply=False)`: la
+    Wrapper thin sobre `sync_dictados_para_ciclo`: la
     logica esta ahi. Este helper solo re-empaqueta al shape DriftSummary
     para consumo por la UI.
     """
     summary = DriftSummary()
-    sync = sync_dictados_para_ciclo(session, ciclo_id, apply=False)
+    sync = sync_dictados_para_ciclo(session, ciclo_id)
     summary.to_create = list(sync.to_create)
     summary.to_delete = list(sync.to_delete)
     summary.rule_says_skip_but_exists = list(sync.rule_says_skip_but_exists)
+    summary.excepciones_modalidad = list(sync.excepciones_modalidad)
     return summary
 
 
@@ -966,22 +967,28 @@ def has_dictados_for_ciclo(session: Session, ciclo_id: str) -> bool:
     return session.exec(statement).one() > 0
 
 
+# Valor por defecto de `update_dictado(virtual=...)`: "no tocar el campo".
+# Hace falta porque `None` es un valor válido (Heredar de la materia).
+SIN_CAMBIO = object()
+
+
 def update_dictado(
     session: Session,
     dictado_id: str,
-    virtual: Optional[bool] = None,
+    virtual: Optional[bool] = SIN_CAMBIO,  # type: ignore[assignment]
 ) -> Optional[DictadoDB]:
     """Update the ``virtual`` flag on a dictado.
 
     Semantica nueva: no hay flag `activo` — para desactivar un dictado
     hay que borrarlo con ``borrar_dictado_de_ciclo``. `virtual` es
-    Optional[bool] (None = heredar de la materia, True/False = override).
+    Optional[bool] (None = heredar de la materia, True/False = override);
+    si no se pasa, el campo no se toca.
     """
     dictado = session.get(DictadoDB, dictado_id)
     if dictado is None:
         return None
 
-    if virtual is not None:
+    if virtual is not SIN_CAMBIO:
         dictado.virtual = virtual
 
     session.add(dictado)

@@ -5,6 +5,13 @@
 Este ZIP contiene todo lo necesario para correr la aplicación en tu
 computadora. NO hace falta instalar Python ni saber programar.
 
+En Windows hay una forma todavía más fácil: en la página de releases
+del proyecto está "Instalar-GestorAulas-vX.Y.Z.exe". Con ese instalador
+no hace falta descomprimir nada ni usar start.bat: deja un acceso
+directo en el menú Inicio y guarda tus datos aparte, así actualizar de
+versión no los pisa. Este ZIP sigue funcionando igual; si lo preferís,
+seguí con los pasos de abajo.
+
 -------------------------------------------------------------------
   Requisitos previos
 -------------------------------------------------------------------
@@ -47,6 +54,30 @@ computadora. NO hace falta instalar Python ni saber programar.
 
 6. Para CERRAR la aplicación: cerrar la ventana de terminal negra.
    Con eso alcanza.
+
+-------------------------------------------------------------------
+  Copias de seguridad de la base (versión instalada)
+-------------------------------------------------------------------
+
+Cuando la aplicación cambia de versión, antes de actualizar la base
+de datos guarda una copia en:
+
+    %LOCALAPPDATA%\GestorAulas\data\backups
+
+Los archivos se llaman database_pre-v<versión>_<fecha>.db. Se
+guardan las últimas 3. Si el respaldo falla, la aplicación no toca
+la base.
+
+Para volver a una copia: cerrar la aplicación (la ventana de
+terminal negra), copiar la copia elegida sobre database.db,
+renombrándola a database.db (está en %LOCALAPPDATA%\GestorAulas\data),
+y abrir la versión que corresponde: la copia pre-vX.Y.Z es la base
+tal como estaba antes de migrar a esa versión, así que se abre con
+la versión anterior.
+
+Al desinstalar, si elegís borrar la base de datos, también se borran
+los respaldos (viven en la misma carpeta). Si elegís conservarla, se
+conserva todo.
 
 -------------------------------------------------------------------
   Preguntas frecuentes

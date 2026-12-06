@@ -812,9 +812,11 @@ with tab_planes:
                     _active_badge = " · ✅ Activo" if _is_active else ""
                     st.markdown(f"### {_plan.nombre}{_active_badge}")
                     st.caption(_plan.descripcion or "Sin descripción")
-                    _sched_nombre = (
-                        _sched_map.get(_plan.schedule_id, "?")
-                        if _plan.schedule_id else "sin cronograma vinculado"
+                    from src.services.schedule_service import (
+                        etiqueta_cronograma_origen as _etiqueta_origen,
+                    )
+                    _sched_nombre = _etiqueta_origen(
+                        _plan.schedule_id, _sched_map,
                     )
                     st.caption(f"Cronograma origen: {_sched_nombre}")
 
@@ -855,9 +857,12 @@ with tab_planes:
                             ),
                         ):
                             from src.ui.planes_sidebar import (
-                                PLAN_KEY as _PK,
+                                pedir_plan_activo as _pedir_plan,
                             )
-                            st.session_state[_PK] = _plan.id
+                            # No se puede asignar la key del selector del
+                            # sidebar ya dibujado: se pide y se aplica en
+                            # la próxima corrida.
+                            _pedir_plan(_plan.id)
                             st.rerun()
                     else:
                         st.caption(
@@ -898,9 +903,9 @@ with tab_planes:
                         # Si borré el activo, resetear session_state.
                         if _is_active:
                             from src.ui.planes_sidebar import (
-                                PLAN_KEY as _PK,
+                                pedir_plan_activo as _pedir_plan,
                             )
-                            st.session_state[_PK] = None
+                            _pedir_plan(None)
                         st.success(
                             f"Plan '{_plan.nombre}' eliminado."
                         )
@@ -1190,13 +1195,10 @@ with tab_planes:
                     ):
                         # Setear el ciclo y plan activos en el sidebar
                         # para que el usuario pueda ir directo a Detalle.
-                        from src.ui.planes_sidebar import (
-                            CICLO_KEY, PLAN_KEY,
+                        from src.ui.planes_sidebar import pedir_plan_activo
+                        pedir_plan_activo(
+                            _wizard_plan_id, ciclo_id=_wizard_plan.ciclo_id,
                         )
-                        st.session_state[CICLO_KEY] = (
-                            _wizard_plan.ciclo_id
-                        )
-                        st.session_state[PLAN_KEY] = _wizard_plan_id
                         _wizard_reset()
                         st.toast(
                             "Plan listo. Andá a 🔍 Detalle del Plan "

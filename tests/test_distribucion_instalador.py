@@ -1,0 +1,655 @@
+"""Tests estáticos de la distribución con instalador (Windows).
+
+No ejecutan el instalador ni el lanzador (eso sólo se puede probar en
+Windows): verifican las propiedades que no deben romperse:
+
+- El ZIP portable vigente queda intacto (`start.bat` y `start.command` no se
+  modifican; `scripts/build_portable_zip.sh` sólo suma la exclusión de
+  `data/backups/`, D-050).
+- El lanzador del instalador deja la base del usuario **fuera** de la
+  carpeta de la app, para que actualizar no la pise.
+"""
+
+import hashlib
+import re
+from pathlib import Path
+
+import pytest
+
+RAIZ = Path(__file__).resolve().parent.parent
+LANZADOR = RAIZ / "installer" / "lanzador.bat"
+
+# Hashes de los archivos de la distribución portable vigente (v0.13.1).
+# D-054 levantó la protección de start.bat y start.command SÓLO para sumar la
+# migración previa a abrir la app: el resto se sigue guardando por hash (ver
+# los tests de D-054 más abajo, que restan los bloques agregados).
+HASHES_PORTABLE = {}
+
+# build_portable_zip.sh: D-050 levantó la restricción sólo para excluir
+# data/backups/. El resto del script sigue protegido por este hash.
+HASH_ZIP_ORIGINAL = "0569fd5290754e06161c72fd31d60d3b07f5bc0a3c9c375b64c37fd79c1b6fb8"
+EXCLUSION_BACKUPS = "    --exclude='data/backups/' \\\n"
+
+
+@pytest.fixture(scope="module")
+def lanzador_bytes():
+    assert LANZADOR.is_file(), f"falta {LANZADOR.relative_to(RAIZ)}"
+    return LANZADOR.read_bytes()
+
+
+@pytest.fixture(scope="module")
+def lanzador(lanzador_bytes):
+    return lanzador_bytes.decode("ascii")
+
+
+def test_lanzador_es_ascii_y_usa_crlf(lanzador_bytes):
+    # cmd.exe lee con la code page del sistema: sin acentos. Y los
+    # `goto` con etiquetas son frágiles con finales de línea LF.
+    lanzador_bytes.decode("ascii")
+    assert b"\r\n" in lanzador_bytes
+    assert re.search(rb"(?<!\r)\n", lanzador_bytes) is None
+
+
+def test_lanzador_guarda_la_base_fuera_de_la_carpeta_de_la_app(lanzador):
+    assert re.search(
+        r'set\s+"DATOS_DIR=%LOCALAPPDATA%\\GestorAulas\\data"', lanzador, re.I
+    )
+    assert re.search(r'set\s+"DB_FILE=%DATOS_DIR%\\database\.db"', lanzador, re.I)
+
+
+def test_lanzador_exporta_database_url_con_barras_normales(lanzador):
+    # SQLAlchemy necesita `sqlite:///C:/ruta/...` (barras `/`).
+    assert re.search(r'set\s+"DB_URL_PATH=%DB_FILE:\\=/%"', lanzador, re.I)
+    assert re.search(r'set\s+"DATABASE_URL=sqlite:///%DB_URL_PATH%"', lanzador, re.I)
+
+
+def test_lanzador_copia_la_semilla_solo_si_la_base_no_existe(lanzador):
+    patron = (
+        r'if\s+not\s+exist\s+"%DB_FILE%"\s*\(\s*'
+        r'copy\s+/y\s+"%~dp0data\\database\.db"\s+"%DB_FILE%"'
+    )
+    assert re.search(patron, lanzador, re.I)
+    # Nunca copia sobre una base existente sin la guarda anterior.
+    assert len(re.findall(r"copy\s", lanzador, re.I)) == 1
+
+
+def test_lanzador_crea_la_carpeta_de_datos(lanzador):
+    assert re.search(r'if\s+not\s+exist\s+"%DATOS_DIR%"\s+mkdir\s+"%DATOS_DIR%"', lanzador, re.I)
+
+
+def test_lanzador_arranca_la_app_como_start_bat(lanzador):
+    assert '"%UV_BIN%" sync --frozen' in lanzador
+    assert "streamlit run app/main.py" in lanzador
+    assert "--server.port=8501" in lanzador
+    assert 'set "UV_BIN=%~dp0bin\\uv.exe"' in lanzador
+    assert 'cd /d "%~dp0"' in lanzador
+
+
+# ---------------------------------------------------------------------------
+# Script de Inno Setup y script de build
+# ---------------------------------------------------------------------------
+
+ISS = RAIZ / "installer" / "gestor-aulas.iss"
+BUILD = RAIZ / "scripts" / "build_installer.sh"
+
+
+@pytest.fixture(scope="module")
+def iss():
+    assert ISS.is_file(), f"falta {ISS.relative_to(RAIZ)}"
+    return ISS.read_text(encoding="utf-8")
+
+
+@pytest.fixture(scope="module")
+def build():
+    assert BUILD.is_file(), f"falta {BUILD.relative_to(RAIZ)}"
+    return BUILD.read_text(encoding="utf-8")
+
+
+def _linea(iss, clave):
+    m = re.search(rf"^{clave}=(.*)$", iss, re.M)
+    assert m, f"el .iss no define {clave}="
+    return m.group(1).strip()
+
+
+def test_iss_instala_por_usuario_sin_pedir_admin(iss):
+    assert _linea(iss, "PrivilegesRequired") == "lowest"
+    assert _linea(iss, "DefaultDirName") == r"{localappdata}\Programs\GestorAulas"
+
+
+def test_iss_carpeta_fija_para_poder_borrar_la_app_sin_riesgo(iss):
+    # Con la carpeta fija, desinstalar puede borrar {app} completo.
+    assert _linea(iss, "DisableDirPage") == "yes"
+
+
+def test_iss_appid_fijo_para_que_reinstalar_actualice(iss):
+    assert re.fullmatch(
+        r"\{\{[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}\}", _linea(iss, "AppId")
+    )
+
+
+def test_iss_version_viene_de_afuera_no_esta_escrita_a_mano(iss):
+    assert re.search(r"#ifndef\s+AppVersion\s*\n\s*#error", iss)
+    assert _linea(iss, "AppVersion") == "{#AppVersion}"
+    assert not re.search(r"^#define\s+AppVersion", iss, re.M)
+
+
+def test_iss_solo_64_bits_porque_uv_exe_es_x86_64(iss):
+    assert _linea(iss, "ArchitecturesAllowed") == "x64compatible"
+
+
+def test_iss_idioma_espanol(iss):
+    assert re.search(r'Name:\s*"spanish";\s*MessagesFile:\s*"compiler:Languages\\Spanish\.isl"', iss)
+
+
+def test_iss_no_lleva_binarios_de_macos_ni_los_lanzadores_del_zip(iss):
+    m = re.search(r"Excludes:\s*\"([^\"]+)\"", iss)
+    assert m, "falta Excludes en [Files]"
+    excluidos = m.group(1).split(",")
+    # `\.git` es un archivo (no un directorio) cuando se arma desde un worktree
+    # y build_portable_zip.sh sólo excluye `.git/`.
+    for patron in (
+        r"\bin\uv-macos-*",
+        r"\start.command",
+        r"\start.bat",
+        r"\installer",  # la carpeta entera: con `\installer\*` quedaba vacía en {app}
+        r"\.git",
+    ):
+        assert patron in excluidos, patron
+
+
+def test_iss_instala_el_lanzador_en_la_raiz_de_la_app(iss):
+    # El lanzador usa %~dp0 como raiz de la app: tiene que quedar en {app}.
+    assert re.search(r'Source:\s*"\.\.\\installer\\lanzador\.bat";\s*DestDir:\s*"\{app\}"', iss)
+
+
+def test_iss_accesos_directos_apuntan_al_lanzador(iss):
+    iconos = re.findall(r"^Name:\s*\"\{[^\"]+\}[^\"]*\";.*Filename:\s*\"([^\"]+)\"", iss, re.M)
+    assert iconos, "no hay [Icons]"
+    assert set(iconos) == {r"{app}\lanzador.bat"}
+
+
+def test_iss_desinstalar_conserva_la_base_salvo_que_el_usuario_diga_que_no(iss):
+    # La base vive en {localappdata}\GestorAulas\data (igual que el lanzador).
+    assert r"{localappdata}\GestorAulas" in iss
+    assert "UninstallSilent" in iss, "una desinstalación silenciosa no debe borrar la base"
+    assert "MB_DEFBUTTON2" in iss, "la opción por defecto debe ser conservar la base"
+    # La base nunca se instala ni se borra desde [Files]/[UninstallDelete].
+    secciones = re.split(r"^\[Code\]", iss, flags=re.M)[0]
+    sin_comentarios = "\n".join(
+        l for l in secciones.splitlines() if not l.lstrip().startswith(";")
+    )
+    assert r"GestorAulas\data" not in sin_comentarios
+
+
+def test_iss_desinstalar_borra_el_entorno_virtual_que_crea_uv(iss):
+    assert re.search(r'\[UninstallDelete\][^\[]*Name:\s*"\{app\}"', iss, re.S)
+
+
+def test_build_usa_el_script_del_zip_sin_modificarlo(build):
+    assert "scripts/build_portable_zip.sh" in build
+    assert "pyproject.toml" in build
+
+
+def test_build_pasa_la_version_al_compilador(build):
+    assert "/DAppVersion=" in build
+
+
+def test_build_compila_con_iscc_local_o_con_docker_y_wine(build):
+    assert "iscc" in build
+    assert "docker" in build
+
+
+def test_build_docker_usa_locale_utf8_por_los_emojis_de_las_paginas(build):
+    # Las páginas de Streamlit tienen emojis en el nombre de archivo; con el
+    # locale C de la imagen, Wine falla con "Invalid name".
+    assert "LC_ALL=C.UTF-8" in build
+
+
+def test_build_sintaxis_bash_valida():
+    import subprocess
+
+    assert BUILD.is_file()
+    r = subprocess.run(["bash", "-n", str(BUILD)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+
+
+# ---------------------------------------------------------------------------
+# Workflow de release (GitHub Actions)
+# ---------------------------------------------------------------------------
+
+WORKFLOW = RAIZ / ".github" / "workflows" / "release-instalador.yml"
+
+
+@pytest.fixture(scope="module")
+def wf():
+    assert WORKFLOW.is_file(), f"falta {WORKFLOW.relative_to(RAIZ)}"
+    return WORKFLOW.read_text(encoding="utf-8")
+
+
+def test_workflow_corre_al_publicar_una_release_y_a_mano(wf):
+    assert re.search(r"^on:\s*\n\s+release:\s*\n\s+types:\s*\[published\]", wf, re.M)
+    assert re.search(r"^\s+workflow_dispatch:", wf, re.M)
+
+
+def test_workflow_permite_subir_assets_a_la_release(wf):
+    assert re.search(r"permissions:\s*\n\s+contents:\s*write", wf)
+
+
+def test_workflow_arma_el_instalador_con_el_script_del_repo(wf):
+    # Ubuntu + Docker/Wine: es el camino de build verificado, y los runners
+    # de Windows no traen rsync (que usa build_portable_zip.sh).
+    assert "runs-on: ubuntu-latest" in wf
+    assert "scripts/build_installer.sh" in wf
+
+
+def test_workflow_no_interpola_datos_del_evento_dentro_de_run(wf):
+    # El nombre del tag llega por `env:`; interpolarlo en un `run:` permite
+    # inyección de comandos. Fuera de `env:` y `if:` no se usa ${{ github.event.
+    for linea in wf.splitlines():
+        if "${{ github.event." in linea and not linea.startswith("#"):
+            assert re.match(r"\s*(TAG:|- name:|if:)", linea), linea
+
+
+def test_workflow_verifica_que_el_tag_coincide_con_la_version(wf):
+    assert "pyproject.toml" in wf
+    assert re.search(r'\[\s*"v\$VERSION"\s*=\s*"\$TAG"\s*\]', wf)
+
+
+def test_workflow_sube_el_exe_a_la_release_solo_en_eventos_de_release(wf):
+    assert "if: github.event_name == 'release'" in wf
+    assert re.search(r"gh release upload\s+\"\$TAG\"\s+dist/Instalar-GestorAulas-v\*\.exe\s+--clobber", wf)
+
+
+def test_workflow_acciones_fijadas_a_una_version_mayor(wf):
+    usos = re.findall(r"uses:\s*(\S+)", wf)
+    assert usos, "no usa ninguna acción"
+    for uso in usos:
+        assert re.fullmatch(r"[\w./-]+@v\d+", uso), uso
+
+
+# ---------------------------------------------------------------------------
+# Documentación (README y LEEME.txt)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def readme():
+    return (RAIZ / "README.md").read_text(encoding="utf-8")
+
+
+@pytest.fixture(scope="module")
+def leeme():
+    return (RAIZ / "LEEME.txt").read_text(encoding="utf-8")
+
+
+def test_readme_explica_el_instalador_de_windows(readme):
+    assert "Instalar-GestorAulas-vX.Y.Z.exe" in readme
+    assert "SmartScreen" in readme, "hay que documentar el aviso por no estar firmado"
+    assert "Más información" in readme and "Ejecutar de todas formas" in readme
+
+
+def test_readme_dice_donde_queda_la_base_y_que_actualizar_no_la_pisa(readme):
+    assert r"%LOCALAPPDATA%\GestorAulas\data" in readme
+    assert "no pisa" in readme
+
+
+def test_readme_sigue_explicando_el_zip_portable(readme):
+    assert "gestor-aulas-vX.Y.Z-portable.zip" in readme
+    assert "start.bat" in readme and "start.command" in readme
+
+
+def test_readme_documenta_como_se_arma_el_instalador(readme):
+    assert "scripts/build_installer.sh" in readme
+    assert "installer/gestor-aulas.iss" in readme
+    assert ".github/workflows/release-instalador.yml" in readme
+
+
+@pytest.mark.parametrize(
+    "ruta",
+    [
+        "scripts/build_installer.sh",
+        "scripts/build_portable_zip.sh",
+        "installer/gestor-aulas.iss",
+        "installer/lanzador.bat",
+        ".github/workflows/release-instalador.yml",
+    ],
+)
+def test_readme_menciona_solo_archivos_que_existen(readme, ruta):
+    assert (RAIZ / ruta).is_file()
+
+
+def test_leeme_avisa_que_hay_instalador_y_mantiene_las_instrucciones_del_zip(leeme):
+    assert "Instalar-GestorAulas" in leeme
+    assert "start.bat" in leeme and "start.command" in leeme
+
+
+def test_lanzador_nunca_apunta_la_app_a_la_base_inicial_de_la_carpeta_de_la_app(lanzador):
+    # La base inicial se COPIA; la app trabaja sobre la copia. Si apuntara a
+    # %~dp0data\database.db, las migraciones del primer arranque se harían
+    # sobre la semilla y una reinstalación la pisaría.
+    for linea in lanzador.splitlines():
+        if linea.lower().startswith('set "database_url='):
+            assert "%~dp0" not in linea
+            assert "DB_URL_PATH" in linea
+    assert "%~dp0data" not in lanzador.replace('copy /y "%~dp0data\\database.db"', "")
+
+
+def test_readme_explica_que_la_base_se_migra_sobre_la_copia_del_usuario(readme):
+    plano = " ".join(readme.split())  # el README parte las frases en líneas
+    assert "migra" in plano.lower()
+    assert "base inicial" in plano
+    assert "no se modifica" in plano
+
+
+# ---------------------------------------------------------------------------
+# D-022: limpiar el código viejo al actualizar, e imagen de Docker por digest
+# ---------------------------------------------------------------------------
+
+DIGEST = re.compile(r"amake/innosetup@sha256:[0-9a-f]{64}")
+
+
+def test_iss_borra_el_codigo_viejo_antes_de_instalar_pero_nunca_los_datos(iss):
+    m = re.search(r"^\[InstallDelete\]\n((?:(?!\[).*\n)+)", iss, re.M)
+    assert m, "falta la sección [InstallDelete]"
+    lineas = [l for l in m.group(1).splitlines() if l.strip() and not l.lstrip().startswith(";")]
+    nombres = set()
+    for l in lineas:
+        assert 'Type: filesandordirs' in l, l
+        n = re.search(r'Name:\s*"([^"]+)"', l)
+        assert n, l
+        nombres.add(n.group(1))
+    # Todas las carpetas de código que el bundle instala.
+    assert {r"{app}\app", r"{app}\src", r"{app}\scripts", r"{app}\project"} <= nombres
+    # Nunca: la base inicial, el entorno virtual ni la raíz de la app.
+    for prohibido in (r"{app}", r"{app}\data", r"{app}\.venv", r"{app}\bin"):
+        assert prohibido not in nombres, prohibido
+
+
+def test_iss_install_delete_cubre_todas_las_carpetas_de_codigo_del_bundle(iss):
+    # Si el bundle suma una carpeta de código nueva, hay que agregarla a
+    # [InstallDelete]; si no, una actualización dejaría archivos viejos.
+    carpetas_bundle = {
+        p.name
+        for p in RAIZ.iterdir()
+        if p.is_dir() and p.name in {"app", "src", "scripts", "project"}
+    }
+    for c in carpetas_bundle:
+        assert rf'Name: "{{app}}\{c}"' in iss, c
+
+
+def test_build_fija_la_imagen_de_docker_por_digest(build):
+    assert DIGEST.search(build), "INNOSETUP_IMAGE debe fijarse por digest sha256"
+    assert "innosetup:innosetup7" not in build.replace("# ", "#").split("INNOSETUP_IMAGE=")[1].splitlines()[0]
+
+
+def test_workflow_fija_la_misma_imagen_por_digest_que_el_script(build, wf):
+    en_script = DIGEST.search(build).group(0)
+    en_wf = DIGEST.search(wf)
+    assert en_wf, "el workflow debe fijar la imagen por digest"
+    assert en_wf.group(0) == en_script
+    assert re.search(r"INNOSETUP_IMAGE:\s*" + re.escape(en_script), wf)
+
+
+# ---------------------------------------------------------------------------
+# D-036: respaldo automático previo a migrar (lo implementa el worker migraciones)
+# ---------------------------------------------------------------------------
+
+RUTA_RESPALDOS = r"%LOCALAPPDATA%\GestorAulas\data\backups"
+
+
+def _plano(texto):
+    return " ".join(texto.split())
+
+
+@pytest.mark.parametrize("doc", ["readme", "leeme"])
+def test_docs_dicen_donde_quedan_los_respaldos_previos_a_migrar(doc, request):
+    plano = _plano(request.getfixturevalue(doc))
+    assert RUTA_RESPALDOS in plano
+    assert "database_pre-v" in plano
+    assert "últimas 3" in plano
+
+
+@pytest.mark.parametrize("doc", ["readme", "leeme"])
+def test_docs_explican_como_volver_a_un_respaldo(doc, request):
+    plano = _plano(request.getfixturevalue(doc))
+    assert "cerrar la aplicación" in plano.lower()
+    assert "sobre database.db" in plano
+    assert "si el respaldo falla" in plano.lower()
+
+
+def test_desinstalar_y_borrar_los_datos_se_lleva_tambien_los_respaldos(iss):
+    # Los respaldos viven dentro de {localappdata}\GestorAulas, la carpeta que
+    # borra el desinstalador si el usuario lo elige: los docs deben decirlo.
+    assert "DatosDir := ExpandConstant('{localappdata}\\GestorAulas')" in iss
+
+
+@pytest.mark.parametrize("doc", ["readme", "leeme"])
+def test_docs_avisan_que_borrar_la_base_al_desinstalar_borra_los_respaldos(doc, request):
+    plano = _plano(request.getfixturevalue(doc)).lower()
+    assert "al desinstalar" in plano
+    assert "también se borran los respaldos" in plano
+
+
+@pytest.mark.parametrize("doc", ["readme", "leeme"])
+def test_docs_piden_renombrar_la_copia_y_abrir_la_version_que_corresponde(doc, request):
+    plano = _plano(request.getfixturevalue(doc)).lower()
+    assert "renombrándola" in plano
+    assert "versión que corresponde" in plano
+
+
+# ---------------------------------------------------------------------------
+# D-047: el cartel del desinstalador avisa que también se borran las copias
+# ---------------------------------------------------------------------------
+
+
+def test_cartel_del_desinstalador_avisa_que_se_borran_tambien_las_copias_de_seguridad(iss):
+    m = re.search(r"MsgBox\((.*?)mbConfirmation", iss, re.S)
+    assert m, "falta el cartel de confirmación del desinstalador"
+    cartel = m.group(1)
+    assert "la base de datos y sus copias de seguridad" in cartel
+    assert "Querés borrar" in cartel
+
+
+# ---------------------------------------------------------------------------
+# D-048: Python propio de uv, sin carpeta `installer\` y sin carpeta de la app vacía
+# ---------------------------------------------------------------------------
+
+
+def test_iss_no_deja_la_carpeta_installer_vacia_dentro_de_la_app(iss):
+    m = re.search(r'Source:\s*"\{#StageDir\}\\\*";.*?Excludes:\s*"([^"]+)"', iss)
+    assert m, "falta el [Files] del staging"
+    excluidos = m.group(1).split(",")
+    assert r"\installer" in excluidos
+    assert r"\installer\*" not in excluidos, "deja la carpeta vacía (createallsubdirs)"
+
+
+def test_lanzador_usa_siempre_un_python_gestionado_por_uv(lanzador):
+    # La app no depende del Python que el usuario tenga instalado: si lo
+    # desinstala, la app sigue andando.
+    lineas = [l.strip().lower() for l in lanzador.splitlines()]
+    pref = 'set "uv_python_preference=only-managed"'
+    assert pref in lineas
+    assert lineas.index(pref) < next(i for i, l in enumerate(lineas) if l.startswith('"%uv_bin%" sync'))
+
+
+def test_lanzador_no_pisa_la_preferencia_con_el_python_del_sistema(lanzador):
+    assert "only-system" not in lanzador.lower()
+    assert "--no-managed-python" not in lanzador
+
+
+def test_iss_limpia_la_carpeta_de_la_app_al_terminar_de_desinstalar(iss):
+    # unins000.exe sigue en uso mientras corre el desinstalador (error 32), así
+    # que la carpeta {app} se borra desde un proceso aparte, ya sin el uninstaller.
+    m = re.search(r"CurUninstallStepChanged.*?\nend;", iss, re.S)
+    assert m, "falta CurUninstallStepChanged"
+    codigo = m.group(0)
+    assert "usPostUninstall" in codigo
+    assert "ewNoWait" in codigo, "la limpieza tiene que correr después de que termine el desinstalador"
+    assert re.search(r"rmdir\s+\"", codigo, re.I)
+    assert not re.search(r"rmdir\s+/s", codigo, re.I), "sólo una carpeta vacía: nunca recursivo"
+    assert "{app}" in codigo
+
+
+def test_la_limpieza_de_la_app_corre_tambien_en_la_desinstalacion_silenciosa(iss):
+    codigo = re.search(r"CurUninstallStepChanged.*?\nend;", iss, re.S).group(0)
+    desde = codigo.index("not UninstallSilent")
+    limpieza = codigo.index("ewNoWait")
+    assert limpieza > desde
+    profundidad = 0
+    for palabra in re.findall(r"\b(begin|end)\b", codigo[desde:limpieza], re.I):
+        profundidad += 1 if palabra.lower() == "begin" else -1
+    assert profundidad == 0, "la limpieza no puede quedar dentro del bloque de la pregunta"
+
+
+# ---------------------------------------------------------------------------
+# D-050: los respaldos de la base del desarrollador no viajan ni en el ZIP ni en el instalador
+# ---------------------------------------------------------------------------
+
+ZIP_SCRIPT = RAIZ / "scripts" / "build_portable_zip.sh"
+
+
+def test_build_portable_zip_solo_cambio_la_exclusion_de_backups():
+    texto = ZIP_SCRIPT.read_text(encoding="utf-8")
+    assert texto.count(EXCLUSION_BACKUPS) == 1, "falta --exclude='data/backups/'"
+    sin_la_linea = texto.replace(EXCLUSION_BACKUPS, "")
+    assert hashlib.sha256(sin_la_linea.encode("utf-8")).hexdigest() == HASH_ZIP_ORIGINAL
+
+
+def test_build_portable_zip_no_copia_data_backups_al_staging(tmp_path):
+    import shutil
+    import subprocess
+
+    if shutil.which("rsync") is None:
+        pytest.skip("rsync no está instalado")
+    excludes = re.findall(r"--exclude='([^']+)'", ZIP_SCRIPT.read_text(encoding="utf-8"))
+    origen = tmp_path / "repo"
+    (origen / "data" / "backups").mkdir(parents=True)
+    (origen / "data" / "database.db").write_text("base")
+    (origen / "data" / "backups" / "database_pre-v0.13.1_2026-12-06_100000.db").write_text("copia")
+    destino = tmp_path / "stage"
+    cmd = ["rsync", "-a", *[f"--exclude={e}" for e in excludes], f"{origen}/", f"{destino}/"]
+    subprocess.run(cmd, check=True)
+    assert (destino / "data" / "database.db").is_file(), "la base inicial sí viaja"
+    assert not (destino / "data" / "backups").exists()
+
+
+def test_iss_tampoco_instala_data_backups(iss):
+    m = re.search(r'Source:\s*"\{#StageDir\}\\\*";.*?Excludes:\s*"([^"]+)"', iss)
+    assert m, "falta el [Files] del staging"
+    assert r"\data\backups" in m.group(1).split(",")
+
+
+# ---------------------------------------------------------------------------
+# D-054: migraciones y respaldo ANTES de abrir Streamlit; problema conocido documentado
+# ---------------------------------------------------------------------------
+
+INIT_DB = 'run --frozen python -c "from src.database.connection import init_db; init_db()"'
+
+
+def _lineas_lanzador(lanzador):
+    return [l.strip() for l in lanzador.splitlines()]
+
+
+def test_lanzador_migra_la_base_antes_de_abrir_streamlit(lanzador):
+    lineas = _lineas_lanzador(lanzador)
+    idx_init = next((i for i, l in enumerate(lineas) if INIT_DB in l and l.startswith('"%UV_BIN%"')), None)
+    assert idx_init is not None, "falta el init_db() del lanzador"
+    idx_sync = next(i for i, l in enumerate(lineas) if l.startswith('"%UV_BIN%" sync'))
+    idx_url = next(i for i, l in enumerate(lineas) if l.lower().startswith('set "database_url='))
+    idx_app = next(i for i, l in enumerate(lineas) if l.startswith('"%UV_BIN%" run streamlit'))
+    assert idx_url < idx_init, "DATABASE_URL tiene que estar fijado antes de migrar"
+    assert idx_sync < idx_init < idx_app, "migrar después de sync y antes de abrir la app"
+
+
+def test_lanzador_no_abre_la_app_si_la_migracion_falla(lanzador):
+    lineas = _lineas_lanzador(lanzador)
+    idx_init = next(i for i, l in enumerate(lineas) if INIT_DB in l)
+    assert lineas[idx_init + 1].lower() == "if errorlevel 1 goto error_migracion"
+    inicio = lineas.index(":error_migracion")
+    bloque = []
+    for l in lineas[inicio + 1:]:
+        if l.startswith(":"):
+            break
+        bloque.append(l)
+    assert "pause" in bloque, "el error debe quedar a la vista en la consola"
+    assert "exit /b 1" in bloque
+    assert not any("streamlit" in l for l in bloque)
+
+
+def test_readme_documenta_la_carpeta_vacia_al_desinstalar_como_problema_conocido(readme):
+    plano = _plano(readme).lower()
+    assert "problema conocido" in plano
+    assert "carpeta vacía" in plano
+    assert "programs\\gestoraulas" in plano
+
+
+# D-054 (segunda parte): start.bat y start.command también migran antes de abrir la app.
+HASH_START_BAT_ORIGINAL = "3e3feb8a0bbeff86f83010adafc59cc5de9f628dab09396f7cdebb07aab180cc"
+HASH_START_COMMAND_ORIGINAL = "46fc922a281c6cc74555cfa3e8cecd69f7cd0b932f500a6c5185807054f161ea"
+
+BAT_MIGRA = (
+    "REM Migraciones y copia de seguridad ANTES de abrir la app (D-054): si init_db()\n"
+    "REM corriera recien con la primera sesion del navegador, la base quedaria sin\n"
+    "REM migrar hasta que alguien la abra. Si falla, no se abre la app.\n"
+    "echo Actualizando la base de datos (si hace falta, se guarda una copia antes)...\n"
+    '"%UV_BIN%" run --frozen python -c "from src.database.connection import init_db; init_db()"\n'
+    "if errorlevel 1 goto error_migracion\n"
+    "\n"
+)
+BAT_ERROR = (
+    ":error_migracion\n"
+    "echo.\n"
+    "echo No pude actualizar la base de datos. La aplicacion NO se abrio.\n"
+    "echo Si el problema es la copia de seguridad, la base quedo sin cambios.\n"
+    "echo Copiar el mensaje de error de arriba y contactar al soporte.\n"
+    "pause\n"
+    "exit /b 1\n"
+    "\n"
+)
+COMMAND_MIGRA = (
+    "# Migraciones y copia de seguridad ANTES de abrir la app (D-054): si init_db()\n"
+    "# corriera recién con la primera sesión del navegador, la base quedaría sin\n"
+    "# migrar hasta que alguien la abra. Si falla, no se abre la app.\n"
+    'echo "Actualizando la base de datos (si hace falta, se guarda una copia antes)..."\n'
+    'if ! "$UV_BIN" run --frozen python -c "from src.database.connection import init_db; init_db()"; then\n'
+    '    echo ""\n'
+    '    echo "No pude actualizar la base de datos. La aplicación NO se abrió."\n'
+    '    echo "Si el problema es la copia de seguridad, la base quedó sin cambios."\n'
+    '    echo "Copiá el mensaje de error de arriba y contactá al soporte."\n'
+    '    read -n 1 -s -r -p "Presioná cualquier tecla para cerrar..."\n'
+    "    exit 1\n"
+    "fi\n"
+    "\n"
+)
+
+
+def _sha(texto):
+    return hashlib.sha256(texto.encode("utf-8")).hexdigest()
+
+
+def test_start_bat_solo_suma_la_migracion_previa_a_abrir_la_app():
+    texto = (RAIZ / "start.bat").read_bytes().decode("utf-8")
+    assert texto.count(BAT_MIGRA) == 1 and texto.count(BAT_ERROR) == 1
+    assert _sha(texto.replace(BAT_MIGRA, "").replace(BAT_ERROR, "")) == HASH_START_BAT_ORIGINAL
+
+
+def test_start_command_solo_suma_la_migracion_previa_a_abrir_la_app():
+    texto = (RAIZ / "start.command").read_bytes().decode("utf-8")
+    assert texto.count(COMMAND_MIGRA) == 1
+    assert _sha(texto.replace(COMMAND_MIGRA, "")) == HASH_START_COMMAND_ORIGINAL
+
+
+def test_start_bat_migra_despues_de_sync_y_antes_de_abrir_la_app():
+    texto = (RAIZ / "start.bat").read_bytes().decode("utf-8")
+    assert texto.index('"%UV_BIN%" sync') < texto.index("init_db()") < texto.index('"%UV_BIN%" run streamlit')
+    assert texto.count("error_migracion") == 2  # el goto y la etiqueta
+    assert "\n:error_migracion\n" in texto
+
+
+def test_start_command_migra_despues_de_sync_y_antes_de_abrir_la_app():
+    texto = (RAIZ / "start.command").read_bytes().decode("utf-8")
+    assert texto.index('"$UV_BIN" sync') < texto.index("init_db()") < texto.index('"$UV_BIN" run streamlit')
+
+
+def test_start_bat_sigue_siendo_ascii():
+    (RAIZ / "start.bat").read_bytes().decode("ascii")
