@@ -482,7 +482,7 @@ Cada `LPRunDB` persistida incluye en `details_json` un bloque
     "strict_r5": true, "lambda_over": 10, "lambda_under": 1,
     "lambda_sede_pref": 5, "tol_over": 0, "tol_under": 0.20,
     "margen_min_intersede_minutos": 30,
-    "activar_alpha": false, "respetar_ediciones_manuales": true,
+    "respetar_ediciones_manuales": true,
     "timeout_seconds": 300,
     "forzar_misma_sede_por_comision": false,
     "modos_por_grupo": {"grupo_1": "DURO", "grupo_2": "BLANDO", ...}

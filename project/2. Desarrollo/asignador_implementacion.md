@@ -223,7 +223,6 @@ canónico:
   `Σ_{a ∈ A_lab(m)} x[h, a] = t[h]`.
 - **R6** (definición lineal de over/under en función de la
   capacidad).
-- **R7** (redistribución α opcional): sólo si `activar_alpha=True`.
 - **R9** (pins manuales): `x[h, aula_manual] = 1` para cada
   horario con pin, si `respetar_ediciones_manuales=True`. Si el
   pin apunta a un par no compatible, se emite una restricción
@@ -255,7 +254,6 @@ Corre CBC vía PuLP con `timeLimit=timeout`. Devuelve un
 - `tipo_resuelto`: `dict[horario_id → "teoria" | "laboratorio"]`
   para horarios con `tipo_clase = None`.
 - `over`, `under`: `dict[horario_id → float]`.
-- `alpha_resuelto`: `dict[comision_id → float]` si α estaba activo.
 - `objective_value`, `solver_seconds`, `error_message`.
 
 #### `apply_solution(...)`
@@ -305,7 +303,6 @@ Inserta un `LPRunDB` con:
     de `LPConfig` incluyendo `modos_por_grupo`).
   - `infeasibility_diagnosis`: cuando aplica.
   - `iis`: cuando corrió (§ 4.2).
-  - `alpha_propuestos`: cuando α estaba activo.
 
 #### `run_lp(session, plan_id, config)`
 
@@ -334,7 +331,7 @@ asignación que la vez anterior) no emiten evento.
 | `A_lab(m)` | `MateriaLaboratorioDB` | M:N materia ↔ aula. |
 | Horarios del plan | `HorarioDB` filtrado por `comision_id ∈ comisiones(plan)` | Virtualidad resuelta con `resolve_virtual` (H > D > M). |
 | `dur[h]` | `hora_fin - hora_inicio` | En horas. |
-| `insc[h]` | `get_inscriptos_esperados_por_comision` | Forecast × coef comisión. Con α activo se reemplaza por `total_esp · α`. |
+| `insc[h]` | `get_inscriptos_esperados_por_comision` | Forecast × coef comisión (por defecto reparto uniforme, o el que puso el usuario). |
 | `hteo[m]`, `hlab[m]` | `MateriaDB.horas_teoria` y `horas_laboratorio` | Alimentan R4. |
 | `tipo(h)` fijado | `HorarioDB.tipo_clase` | `None` deja la decisión al LP (R5). |
 | Sedes admisibles y preferida por horario | `resolver_sedes_admisibles_por_materia` (servicio de grupos) | Depende del grupo de la materia y del modo elegido en la corrida (`modos_por_grupo`). |
@@ -654,41 +651,6 @@ operador de las resueltas por el LP.
 
 ---
 
-## 7. Toggle α (redistribución de coeficientes)
-
-Cuando los pesos manuales (`ComisionDB.coef_asignacion`) no calzan
-con la capacidad disponible, el toggle "Redistribuir pesos α
-(avanzado)" en el panel permite que el LP los proponga sujeto a
-`Σ_{k ∈ dictado} α[k] = 1` (R7).
-
-Flujo:
-
-1. El usuario activa el toggle y corre el LP.
-2. El LP usa variables continuas `α[k] ∈ [0, 1]` y reemplaza
-   `insc[h]` por `total_esperado[m] · α[k]` en R6. La formulación
-   sigue siendo lineal porque `cap[a]` se multiplica por `x[h, a]`,
-   no por `α[k]`.
-3. La solución incluye `alpha_resuelto: dict[comision_id → α*]`.
-   Las aulas asignadas en esa corrida asumen los pesos propuestos.
-4. **No se persiste automáticamente**. La modificación de
-   `coef_asignacion` requiere confirmación del usuario.
-5. La UI muestra una tabla "Pesos propuestos" con diff coloreado
-   y dos botones: "Aplicar nuevos pesos" (llama a
-   `aplicar_alpha_propuesto` y persiste) y "Descartar" (deja los
-   pesos viejos, pero advierte que las aulas ya no son
-   consistentes; conviene re-correr con α Off).
-
-`LPRunDB.activar_alpha` y `details_json["alpha_propuestos"]`
-guardan la propuesta para que la UI pueda mostrarla sin re-correr
-el solver.
-
-**Caso de prueba canónico**: 2 comisiones del mismo dictado con
-`coef=[1.0, 0.0]`, total=120, dos aulas iguales `cap=60`. Con α
-Off queda `over=60`. Con α On, `α* = [0.5, 0.5]` y
-`over + under = 0`.
-
----
-
 ## 8. Excepciones ignoradas (`IgnoredConflictDB`)
 
 `IgnoredConflictDB` registra pares de materias que el chequeo de
@@ -795,7 +757,7 @@ Cobertura principal:
 - **`tests/test_asignacion_aulas_service.py`** — `build_inputs`,
   `run_lp_dry` con fixtures mínimas, persistencia y `LPRunDB`,
   fecha_desde y respetar_manuales, lab/teoría split, edición
-  manual, toggle α, R11 pares en riesgo, saneamiento de virtuales
+  manual, pesos fijos, R11 pares en riesgo, saneamiento de virtuales
   stale, integración con `strict_r5=True`.
 - **`tests/test_factibilidad_service.py`** —
   `check_factibilidad_estructural`, `check_camino_cursada`,

@@ -1209,9 +1209,6 @@ propagación a `ClaseDB` con `fecha ≥ fecha_desde`) y cubre:
 - Vista cronograma por aula con selector de semana.
 - Edición manual de aula con dialog de tres modos (puntual /
   rango / desde hoy) y validación pre-confirmación.
-- Toggle α opcional para que el LP redistribuya
-  `coef_asignacion` entre comisiones del mismo dictado (R7), con
-  diff visual y persistencia bajo confirmación.
 
 Detalle completo de la implementación:
 [`asignador_implementacion.md`](asignador_implementacion.md).
