@@ -13,12 +13,16 @@ from sqlmodel import Session, SQLModel, create_engine, select
 
 from src.database.models import (
     CicloDB, ComisionDB, MateriaDB, PlanificacionCursadaDB, ScheduleDB,
-    ScheduleEntryDB,
+    ScheduleEntryDB, ScheduleValidationDB,
 )
 from src.services.comision_service import (
     create_comision_for_plan, create_comision_for_schedule,
 )
-from src.services.schedule_service import delete_schedule
+from src.services.schedule_service import (
+    contar_planes_de_cronograma,
+    delete_schedule,
+    etiqueta_cronograma_origen,
+)
 
 MAT = "MAT101"
 
@@ -94,3 +98,62 @@ def test_no_toca_las_comisiones_de_un_plan_generado_desde_ese_cronograma(session
 def test_borrar_un_cronograma_sin_comisiones_no_falla(session):
     delete_schedule(session, "s1")
     assert session.get(ScheduleDB, "s1") is None
+
+
+# --------------------------------------------------------------------------
+# Corrección de la revisión independiente (D-041): validaciones, planes y
+# etiqueta "cronograma borrado"
+# --------------------------------------------------------------------------
+
+def _validacion(sid: str, vid: str) -> ScheduleValidationDB:
+    return ScheduleValidationDB(
+        id=vid, schedule_id=sid, ciclo_id="2026-1C",
+        entry_count_at_validation=0, n_materias=0, n_clases=0, total_horas=0,
+        n_esperadas=0, n_cubiertas=0, n_faltantes=0,
+    )
+
+
+def test_borrar_el_cronograma_borra_sus_validaciones(session):
+    _con_comisiones(session, "s1", 1)
+    _con_comisiones(session, "s2", 1)
+    session.add_all([_validacion("s1", "v1"), _validacion("s1", "v2"),
+                     _validacion("s2", "v3")])
+    session.commit()
+    delete_schedule(session, "s1")
+    quedan = [v.id for v in session.exec(select(ScheduleValidationDB)).all()]
+    assert quedan == ["v3"]
+
+
+def test_cuenta_los_planes_generados_desde_un_cronograma(session):
+    assert contar_planes_de_cronograma(session, "s1") == 0
+    for i in range(2):
+        session.add(PlanificacionCursadaDB(
+            id=f"p{i}", nombre=f"Plan {i}", ciclo_id="2026-1C", schedule_id="s1",
+        ))
+    session.add(PlanificacionCursadaDB(
+        id="p9", nombre="Otro", ciclo_id="2026-1C", schedule_id="s2",
+    ))
+    session.commit()
+    assert contar_planes_de_cronograma(session, "s1") == 2
+    assert contar_planes_de_cronograma(session, "s2") == 1
+
+
+def test_los_planes_no_se_tocan_al_borrar_el_cronograma(session):
+    session.add(PlanificacionCursadaDB(
+        id="p1", nombre="Plan", ciclo_id="2026-1C", schedule_id="s1",
+    ))
+    session.commit()
+    delete_schedule(session, "s1")
+    plan = session.get(PlanificacionCursadaDB, "p1")
+    assert plan is not None and plan.schedule_id == "s1"
+
+
+class TestEtiquetaCronogramaOrigen:
+    def test_sin_cronograma_vinculado(self):
+        assert etiqueta_cronograma_origen(None, {}) == "sin cronograma vinculado"
+
+    def test_con_el_cronograma_existente_muestra_el_nombre(self):
+        assert etiqueta_cronograma_origen("s1", {"s1": "Horarios 1C"}) == "Horarios 1C"
+
+    def test_si_el_cronograma_fue_borrado_lo_dice(self):
+        assert etiqueta_cronograma_origen("s9", {"s1": "x"}) == "cronograma borrado"

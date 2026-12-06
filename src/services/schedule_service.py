@@ -11,9 +11,11 @@ from src.database.models import (
     ComisionDB,
     MateriaDB,
     IgnoredConflictDB,
+    PlanificacionCursadaDB,
     ScheduleDB,
     ScheduleEntryDB,
     ScheduleIgnoredConflictDB,
+    ScheduleValidationDB,
 )
 from src.database.crud import ciclo_crud
 from src.services.horario_loading_service import _resolve_materia_code
@@ -528,23 +530,51 @@ def duplicate_schedule(
     return clone
 
 
+def contar_planes_de_cronograma(session: Session, schedule_id: str) -> int:
+    """Cuántos planes de cursada se generaron desde este cronograma (para
+    avisarlo antes de borrarlo: los planes no se borran)."""
+    return len(session.exec(
+        select(PlanificacionCursadaDB.id)
+        .where(PlanificacionCursadaDB.schedule_id == schedule_id)
+    ).all())
+
+
+def etiqueta_cronograma_origen(
+    schedule_id: str | None, nombres_por_id: dict[str, str],
+) -> str:
+    """Texto de "Cronograma origen" de un plan: el nombre, "sin cronograma
+    vinculado" si nunca tuvo, o "cronograma borrado" si apunta a uno que ya
+    no existe (antes se mostraba "?")."""
+    if not schedule_id:
+        return "sin cronograma vinculado"
+    return nombres_por_id.get(schedule_id, "cronograma borrado")
+
+
 def delete_schedule(session: Session, schedule_id: str) -> None:
-    """Borrar un schedule, sus entries, sus comisiones y sus conflictos
-    ignorados.
+    """Borrar un schedule, sus entries, sus comisiones, sus validaciones y sus
+    conflictos ignorados.
 
     Las comisiones del cronograma (``ComisionDB.schedule_id``) se borran
     también (H5 de la auditoría de comisiones: antes quedaban huérfanas en la
     base). Los planes generados desde él tienen sus propias comisiones y no se
-    tocan.
+    tocan (siguen apuntando a un cronograma que ya no existe: la pantalla de
+    Cursada lo muestra como "cronograma borrado").
     """
+    # Orden: entries (apuntan a las comisiones) → comisiones → validaciones.
     entries = get_schedule_entries(session, schedule_id)
     for e in entries:
         session.delete(e)
-    session.flush()  # las entries apuntan a las comisiones: van primero
+    session.flush()
     for c in session.exec(
         select(ComisionDB).where(ComisionDB.schedule_id == schedule_id)
     ).all():
         session.delete(c)
+    session.flush()
+    for v in session.exec(
+        select(ScheduleValidationDB)
+        .where(ScheduleValidationDB.schedule_id == schedule_id)
+    ).all():
+        session.delete(v)
     for f in session.exec(
         select(ScheduleIgnoredConflictDB)
         .where(ScheduleIgnoredConflictDB.schedule_id == schedule_id)

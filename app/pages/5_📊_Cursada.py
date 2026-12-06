@@ -812,9 +812,11 @@ with tab_planes:
                     _active_badge = " · ✅ Activo" if _is_active else ""
                     st.markdown(f"### {_plan.nombre}{_active_badge}")
                     st.caption(_plan.descripcion or "Sin descripción")
-                    _sched_nombre = (
-                        _sched_map.get(_plan.schedule_id, "?")
-                        if _plan.schedule_id else "sin cronograma vinculado"
+                    from src.services.schedule_service import (
+                        etiqueta_cronograma_origen as _etiqueta_origen,
+                    )
+                    _sched_nombre = _etiqueta_origen(
+                        _plan.schedule_id, _sched_map,
                     )
                     st.caption(f"Cronograma origen: {_sched_nombre}")
 
