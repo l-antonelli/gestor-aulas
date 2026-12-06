@@ -64,6 +64,13 @@ echo.
 
 set "PYTHONPATH=%~dp0;%PYTHONPATH%"
 
+REM Migraciones y copia de seguridad ANTES de abrir la app: si init_db() corriera
+REM recien con la primera sesion del navegador, la base quedaria sin migrar hasta
+REM que alguien la abra. Si falla, no se abre la app y el error queda a la vista.
+echo Actualizando la base de datos (si hace falta, se guarda una copia antes)...
+"%UV_BIN%" run --frozen python -c "from src.database.connection import init_db; init_db()"
+if errorlevel 1 goto error_migracion
+
 "%UV_BIN%" run streamlit run app/main.py ^
     --server.headless=false ^
     --server.address=localhost ^
@@ -76,6 +83,14 @@ echo.
 echo No pude crear la base de datos inicial en:
 echo   %DB_FILE%
 echo Revisa que haya espacio en disco y permisos de escritura.
+pause
+exit /b 1
+
+:error_migracion
+echo.
+echo No pude actualizar la base de datos. La aplicacion NO se abrio.
+echo Si el problema es la copia de seguridad, la base quedo sin cambios.
+echo Copiar el mensaje de error de arriba y contactar al soporte.
 pause
 exit /b 1
 

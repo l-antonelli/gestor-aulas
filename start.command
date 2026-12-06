@@ -61,6 +61,19 @@ echo ""
 # independientemente del contexto de arranque.
 export PYTHONPATH="$DIR${PYTHONPATH:+:$PYTHONPATH}"
 
+# Migraciones y copia de seguridad ANTES de abrir la app (D-054): si init_db()
+# corriera recién con la primera sesión del navegador, la base quedaría sin
+# migrar hasta que alguien la abra. Si falla, no se abre la app.
+echo "Actualizando la base de datos (si hace falta, se guarda una copia antes)..."
+if ! "$UV_BIN" run --frozen python -c "from src.database.connection import init_db; init_db()"; then
+    echo ""
+    echo "No pude actualizar la base de datos. La aplicación NO se abrió."
+    echo "Si el problema es la copia de seguridad, la base quedó sin cambios."
+    echo "Copiá el mensaje de error de arriba y contactá al soporte."
+    read -n 1 -s -r -p "Presioná cualquier tecla para cerrar..."
+    exit 1
+fi
+
 "$UV_BIN" run streamlit run app/main.py \
     --server.headless=false \
     --server.address=localhost \

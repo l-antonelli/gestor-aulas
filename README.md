@@ -79,6 +79,12 @@ anterior (una versión nueva vuelve a migrarla al arrancar).
 Los respaldos viven junto a la base: al desinstalar, si se elige borrar
 la base, también se borran los respaldos.
 
+**Problema conocido.** Al desinstalar, en algunas PC queda la carpeta
+vacía `%LOCALAPPDATA%\Programs\GestorAulas` (sin archivos adentro):
+Windows la mantiene tomada y el desinstalador no puede borrarla. No
+afecta a nada: se puede borrar a mano más tarde (o reiniciando la PC) y
+reinstalar sobre ella funciona normalmente.
+
 ### ZIP portable (Windows y macOS)
 
 Si no se quiere instalar nada, o se usa macOS: alcanza con descomprimir

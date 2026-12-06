@@ -20,22 +20,15 @@ RAIZ = Path(__file__).resolve().parent.parent
 LANZADOR = RAIZ / "installer" / "lanzador.bat"
 
 # Hashes de los archivos de la distribución portable vigente (v0.13.1).
-# Si hay que tocarlos a propósito, actualizar el hash en el mismo commit.
-HASHES_PORTABLE = {
-    "start.bat": "3e3feb8a0bbeff86f83010adafc59cc5de9f628dab09396f7cdebb07aab180cc",
-    "start.command": "46fc922a281c6cc74555cfa3e8cecd69f7cd0b932f500a6c5185807054f161ea",
-}
+# D-054 levantó la protección de start.bat y start.command SÓLO para sumar la
+# migración previa a abrir la app: el resto se sigue guardando por hash (ver
+# los tests de D-054 más abajo, que restan los bloques agregados).
+HASHES_PORTABLE = {}
 
 # build_portable_zip.sh: D-050 levantó la restricción sólo para excluir
 # data/backups/. El resto del script sigue protegido por este hash.
 HASH_ZIP_ORIGINAL = "0569fd5290754e06161c72fd31d60d3b07f5bc0a3c9c375b64c37fd79c1b6fb8"
 EXCLUSION_BACKUPS = "    --exclude='data/backups/' \\\n"
-
-
-@pytest.mark.parametrize("ruta,esperado", sorted(HASHES_PORTABLE.items()))
-def test_distribucion_portable_no_se_modifica(ruta, esperado):
-    contenido = (RAIZ / ruta).read_bytes()
-    assert hashlib.sha256(contenido).hexdigest() == esperado
 
 
 @pytest.fixture(scope="module")
@@ -544,3 +537,119 @@ def test_iss_tampoco_instala_data_backups(iss):
     m = re.search(r'Source:\s*"\{#StageDir\}\\\*";.*?Excludes:\s*"([^"]+)"', iss)
     assert m, "falta el [Files] del staging"
     assert r"\data\backups" in m.group(1).split(",")
+
+
+# ---------------------------------------------------------------------------
+# D-054: migraciones y respaldo ANTES de abrir Streamlit; problema conocido documentado
+# ---------------------------------------------------------------------------
+
+INIT_DB = 'run --frozen python -c "from src.database.connection import init_db; init_db()"'
+
+
+def _lineas_lanzador(lanzador):
+    return [l.strip() for l in lanzador.splitlines()]
+
+
+def test_lanzador_migra_la_base_antes_de_abrir_streamlit(lanzador):
+    lineas = _lineas_lanzador(lanzador)
+    idx_init = next((i for i, l in enumerate(lineas) if INIT_DB in l and l.startswith('"%UV_BIN%"')), None)
+    assert idx_init is not None, "falta el init_db() del lanzador"
+    idx_sync = next(i for i, l in enumerate(lineas) if l.startswith('"%UV_BIN%" sync'))
+    idx_url = next(i for i, l in enumerate(lineas) if l.lower().startswith('set "database_url='))
+    idx_app = next(i for i, l in enumerate(lineas) if l.startswith('"%UV_BIN%" run streamlit'))
+    assert idx_url < idx_init, "DATABASE_URL tiene que estar fijado antes de migrar"
+    assert idx_sync < idx_init < idx_app, "migrar después de sync y antes de abrir la app"
+
+
+def test_lanzador_no_abre_la_app_si_la_migracion_falla(lanzador):
+    lineas = _lineas_lanzador(lanzador)
+    idx_init = next(i for i, l in enumerate(lineas) if INIT_DB in l)
+    assert lineas[idx_init + 1].lower() == "if errorlevel 1 goto error_migracion"
+    inicio = lineas.index(":error_migracion")
+    bloque = []
+    for l in lineas[inicio + 1:]:
+        if l.startswith(":"):
+            break
+        bloque.append(l)
+    assert "pause" in bloque, "el error debe quedar a la vista en la consola"
+    assert "exit /b 1" in bloque
+    assert not any("streamlit" in l for l in bloque)
+
+
+def test_readme_documenta_la_carpeta_vacia_al_desinstalar_como_problema_conocido(readme):
+    plano = _plano(readme).lower()
+    assert "problema conocido" in plano
+    assert "carpeta vacía" in plano
+    assert "programs\\gestoraulas" in plano
+
+
+# D-054 (segunda parte): start.bat y start.command también migran antes de abrir la app.
+HASH_START_BAT_ORIGINAL = "3e3feb8a0bbeff86f83010adafc59cc5de9f628dab09396f7cdebb07aab180cc"
+HASH_START_COMMAND_ORIGINAL = "46fc922a281c6cc74555cfa3e8cecd69f7cd0b932f500a6c5185807054f161ea"
+
+BAT_MIGRA = (
+    "REM Migraciones y copia de seguridad ANTES de abrir la app (D-054): si init_db()\n"
+    "REM corriera recien con la primera sesion del navegador, la base quedaria sin\n"
+    "REM migrar hasta que alguien la abra. Si falla, no se abre la app.\n"
+    "echo Actualizando la base de datos (si hace falta, se guarda una copia antes)...\n"
+    '"%UV_BIN%" run --frozen python -c "from src.database.connection import init_db; init_db()"\n'
+    "if errorlevel 1 goto error_migracion\n"
+    "\n"
+)
+BAT_ERROR = (
+    ":error_migracion\n"
+    "echo.\n"
+    "echo No pude actualizar la base de datos. La aplicacion NO se abrio.\n"
+    "echo Si el problema es la copia de seguridad, la base quedo sin cambios.\n"
+    "echo Copiar el mensaje de error de arriba y contactar al soporte.\n"
+    "pause\n"
+    "exit /b 1\n"
+    "\n"
+)
+COMMAND_MIGRA = (
+    "# Migraciones y copia de seguridad ANTES de abrir la app (D-054): si init_db()\n"
+    "# corriera recién con la primera sesión del navegador, la base quedaría sin\n"
+    "# migrar hasta que alguien la abra. Si falla, no se abre la app.\n"
+    'echo "Actualizando la base de datos (si hace falta, se guarda una copia antes)..."\n'
+    'if ! "$UV_BIN" run --frozen python -c "from src.database.connection import init_db; init_db()"; then\n'
+    '    echo ""\n'
+    '    echo "No pude actualizar la base de datos. La aplicación NO se abrió."\n'
+    '    echo "Si el problema es la copia de seguridad, la base quedó sin cambios."\n'
+    '    echo "Copiá el mensaje de error de arriba y contactá al soporte."\n'
+    '    read -n 1 -s -r -p "Presioná cualquier tecla para cerrar..."\n'
+    "    exit 1\n"
+    "fi\n"
+    "\n"
+)
+
+
+def _sha(texto):
+    return hashlib.sha256(texto.encode("utf-8")).hexdigest()
+
+
+def test_start_bat_solo_suma_la_migracion_previa_a_abrir_la_app():
+    texto = (RAIZ / "start.bat").read_bytes().decode("utf-8")
+    assert texto.count(BAT_MIGRA) == 1 and texto.count(BAT_ERROR) == 1
+    assert _sha(texto.replace(BAT_MIGRA, "").replace(BAT_ERROR, "")) == HASH_START_BAT_ORIGINAL
+
+
+def test_start_command_solo_suma_la_migracion_previa_a_abrir_la_app():
+    texto = (RAIZ / "start.command").read_bytes().decode("utf-8")
+    assert texto.count(COMMAND_MIGRA) == 1
+    assert _sha(texto.replace(COMMAND_MIGRA, "")) == HASH_START_COMMAND_ORIGINAL
+
+
+def test_start_bat_migra_despues_de_sync_y_antes_de_abrir_la_app():
+    texto = (RAIZ / "start.bat").read_bytes().decode("utf-8")
+    assert texto.index('"%UV_BIN%" sync') < texto.index("init_db()") < texto.index('"%UV_BIN%" run streamlit')
+    assert texto.count("error_migracion") == 2  # el goto y la etiqueta
+    assert "\n:error_migracion\n" in texto
+
+
+def test_start_command_migra_despues_de_sync_y_antes_de_abrir_la_app():
+    texto = (RAIZ / "start.command").read_bytes().decode("utf-8")
+    assert texto.index('"$UV_BIN" sync') < texto.index("init_db()") < texto.index('"$UV_BIN" run streamlit')
+
+
+def test_start_bat_sigue_siendo_ascii():
+    (RAIZ / "start.bat").read_bytes().decode("ascii")
