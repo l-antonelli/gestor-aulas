@@ -166,7 +166,7 @@ def _textos(at: AppTest) -> str:
 
 
 def _pendientes(at: AppTest) -> bool:
-    return any("Cambios pendientes" in m.value for m in at.markdown)
+    return any("Cambios sin guardar" in m.value for m in at.markdown)
 
 
 def test_si_otra_sesion_cambia_la_base_el_selector_muestra_el_valor_nuevo(base_temporal):

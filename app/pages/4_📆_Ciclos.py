@@ -19,12 +19,14 @@ from src.services.dictado_service import (
     get_dictados_for_ciclo,
     get_drift_summary,
     get_skipped_materias_for_ciclo,
-    sync_dictados_para_ciclo,
     swap_plan_version_for_ciclo,
     update_dictado,
 )
 from src.services.crud_services import carrera_service
-from src.ui.divergencias_panel import render_panel_divergencias
+from src.ui.divergencias_panel import (
+    etiqueta_crear_faltantes,
+    render_panel_divergencias,
+)
 from src.ui.estado_widget import reconciliar_widget
 
 init_db()
@@ -359,23 +361,21 @@ with tab_dictados:
             _cfg3.metric("Materias", _cfg_n_mats)
             _cfg4.metric("Optativas", _cfg_n_optativas)
             _cfg5.metric(
-                "Recursado configurado a mano",
+                "Materias con Recursado propio (Sí/No)",
                 _cfg_n_override,
                 help=(
-                    "Cantidad de materias que tienen su regla de "
-                    "recursado personalizada (distinta a la de la "
-                    "carrera). Se configura desde la lista de abajo."
+                    "Cantidad de materias a las que se les puso Recursado "
+                    "= Sí o No en el catálogo (en vez de 'Como la "
+                    "carrera'). Se cambia desde la lista de abajo."
                 ),
             )
             if _cfg_n_no_recursado:
                 st.caption(
-                    f"⚠️ {_cfg_n_no_recursado} carrera(s) tienen "
-                    "'permite recursado' desactivado: las materias "
-                    "específicas del cuatrimestre opuesto **no se "
-                    "van a crear** cuando toques 'Crear dictados' "
-                    "(la razón queda anotada). Podés forzar la "
-                    "creación desde el panel de divergencias más "
-                    "abajo."
+                    f"ℹ️ {_cfg_n_no_recursado} carrera(s) tienen la opción "
+                    "'La carrera dicta recursado' apagada: sus materias "
+                    "del otro cuatrimestre no se crean con el botón "
+                    "'Crear dictados' (se pueden crear de a una, y quedan "
+                    "marcadas como 🔶 excepción)."
                 )
             if _cfg_n_inactive:
                 st.caption(
@@ -383,107 +383,71 @@ with tab_dictados:
                     "siguen apareciendo en planes y se crean "
                     "dictados igual."
                 )
-            st.caption(
-                "Modificá la configuración de recursado (a nivel "
-                "carrera y a nivel materia) y la versión del plan "
-                "de estudio dentro de cada sección de carrera "
-                "abajo. Después tocá **🔄 Sincronizar según "
-                "reglas** para alinear los dictados con la "
-                "configuración actualizada."
-            )
 
             st.divider()
 
-            # --- Create + Sync buttons ---
-            st.caption(
-                "**Crear Dictados** sólo agrega los que faltan, a partir "
-                "del plan de estudio y las reglas de recursado; "
-                "nunca borra. Podés apretarlo las veces que quieras: si "
-                "ya existen, no los duplica.\n\n"
-                "**Sincronizar según reglas** muestra una vista previa "
-                "de lo que haría el botón masivo del panel de abajo "
-                "(**⚡ Aplicar todo**): crear los que faltan **y borrar "
-                "los huérfanos** (dictados de materias que ya no están "
-                "en el plan, por ejemplo tras cambiar la versión del "
-                "plan). Si hay huérfanos para borrar, pide confirmar."
-            )
-            # Drift summary: detecta divergencias (to_create, to_delete,
-            # rule_says_skip_but_exists). Se muestra como un warning al
-            # lado del botón Sincronizar para que el usuario sepa si hay
-            # cambios pendientes después de tocar configuración.
+            # --- Crear los dictados que faltan ---
+            # Un botón, un efecto: este sólo CREA (nunca borra). Borrar los
+            # dictados que sobran es el botón del panel de abajo.
             with next(get_session()) as _drift_sess:
                 _drift = get_drift_summary(_drift_sess, sel_ciclo_dict)
 
-            _bcol1, _bcol2, _bcol3 = st.columns([1, 1.4, 3])
+            _bcol1, _bcol2 = st.columns([2, 3])
             with _bcol1:
                 _do_create = st.button(
-                    "➕ Crear Dictados",
+                    etiqueta_crear_faltantes(len(_drift.to_create)),
                     type="primary",
                     key="btn_create_dictados",
-                )
-            with _bcol2:
-                _do_recompute = st.button(
-                    "🔄 Sincronizar según reglas",
-                    key="btn_recompute_dictados",
+                    disabled=not _drift.to_create,
                     help=(
-                        "Compara los dictados existentes contra las reglas "
-                        "vigentes y muestra qué se crearía o borraría."
+                        "Crea el dictado de cada materia del plan que "
+                        "todavía no lo tiene. No borra nada."
                     ),
                 )
-            with _bcol3:
+            with _bcol2:
                 if _drift.is_clean:
-                    st.success("✅ Dictados al día con la configuración.")
+                    st.success("✅ El ciclo coincide con el plan.")
                 else:
                     _drift_parts = []
                     if _drift.to_create:
                         _drift_parts.append(
-                            f"➕ {len(_drift.to_create)} sin dictado"
+                            f"➕ faltan {len(_drift.to_create)}"
                         )
                     if _drift.to_delete:
                         _drift_parts.append(
-                            f"🗑️ {len(_drift.to_delete)} huérfano(s)"
+                            f"🗑️ sobran {len(_drift.to_delete)}"
                         )
                     if _drift.rule_says_skip_but_exists:
                         _drift_parts.append(
-                            f"⚠️ {len(_drift.rule_says_skip_but_exists)} "
-                            "existen pero la regla dice que no"
+                            f"🔶 {len(_drift.rule_says_skip_but_exists)} "
+                            "excepciones"
                         )
                     st.warning(
-                        "⚠️ Divergencias: " + " · ".join(_drift_parts)
-                        + " · Panel de gestión abajo ↓"
+                        "⚠️ El ciclo no coincide con el plan: "
+                        + " · ".join(_drift_parts)
+                        + " · detalle abajo ↓"
                     )
 
-            # Panel de divergencias con acciones fila-a-fila (Fase 2).
-            # Se muestra siempre — cuando no hay divergencias, un banner
-            # verde confirma que el ciclo esta alineado.
+            # Panel con acciones fila-a-fila. Se muestra siempre: cuando
+            # todo coincide, un banner verde lo confirma.
             with st.container(border=True):
                 render_panel_divergencias(sel_ciclo_dict, _drift)
 
-            # Guard: si hay cambios pendientes en batch, bloquear las
-            # operaciones globales (Crear Dictados, Sincronizar) que
-            # pisarían los toggles. El usuario debe aplicar o descartar
-            # primero. Leemos un flag persistido por el render anterior
-            # porque en este punto del flujo todavía no se cargaron los
-            # dictados (se cargan más abajo).
+            # Guard: si hay cambios sin guardar en los selectores, bloquear
+            # "Crear dictados", que pisaría esos selectores. La persona debe
+            # guardar o descartar primero. Leemos un flag persistido por el
+            # render anterior porque en este punto del flujo todavía no se
+            # cargaron los dictados (se cargan más abajo).
             _has_pending_for_guard = bool(
                 st.session_state.get("dict_pending_count", 0) > 0
             )
 
-            if _do_create:
-                if _has_pending_for_guard:
-                    st.error(
-                        "Tenés cambios pendientes sin aplicar. Apretá "
-                        "**💾 Aplicar cambios** abajo o **🚫 Descartar** "
-                        "antes de crear/sincronizar dictados."
-                    )
-                    _do_create = False
-            if _do_recompute and _has_pending_for_guard:
+            if _do_create and _has_pending_for_guard:
                 st.error(
-                    "Tenés cambios pendientes sin aplicar. Apretá "
-                    "**💾 Aplicar cambios** abajo o **🚫 Descartar** "
-                    "antes de crear/sincronizar dictados."
+                    "Tenés cambios sin guardar. Apretá **💾 Guardar** abajo "
+                    "o **↩️ Descartar** antes de crear dictados."
                 )
-                _do_recompute = False
+                _do_create = False
 
             if _do_create:
                 with next(get_session()) as session:
@@ -501,109 +465,12 @@ with tab_dictados:
                         msg_parts.append(f"{result.skipped} ya existentes")
                     if result.skipped_recursado:
                         msg_parts.append(
-                            f"{result.skipped_recursado} omitidos por recursado"
+                            f"{result.skipped_recursado} omitidos porque "
+                            "Recursado dice que no"
                         )
                     st.success(f"Dictados: {', '.join(msg_parts)}")
                     st.session_state["dict_resync_pending"] = True
                     st.rerun()
-
-            if _do_recompute:
-                with next(get_session()) as session:
-                    sync = sync_dictados_para_ciclo(
-                        session, sel_ciclo_dict, apply=False,
-                    )
-                st.session_state["dict_sync_preview"] = {
-                    "ciclo": sel_ciclo_dict,
-                    "to_create": sync.to_create,
-                    "to_delete": sync.to_delete,
-                    "rule_says_skip_but_exists": sync.rule_says_skip_but_exists,
-                }
-
-            # --- Sync preview UI ---
-            _sprev = st.session_state.get("dict_sync_preview")
-            if _sprev and _sprev.get("ciclo") == sel_ciclo_dict:
-                _to_create = _sprev["to_create"]
-                _to_delete = _sprev["to_delete"]
-                _keep_skip = _sprev.get("rule_says_skip_but_exists", [])
-                _n_changes = len(_to_create) + len(_to_delete)
-                if _n_changes == 0 and not _keep_skip:
-                    st.info("Los dictados del ciclo ya están alineados.")
-                    st.session_state.pop("dict_sync_preview", None)
-                else:
-                    with st.container(border=True):
-                        st.markdown(
-                            f"**Vista previa de sincronización** — "
-                            f"{len(_to_create)} a crear, "
-                            f"{len(_to_delete)} a borrar."
-                        )
-                        if _to_create:
-                            with st.expander(
-                                f"➕ Materias sin dictado ({len(_to_create)})",
-                                expanded=True,
-                            ):
-                                for it in _to_create:
-                                    st.write(
-                                        f"- **{it['materia_codigo']}** — "
-                                        f"{it['materia_nombre']}"
-                                    )
-                        if _to_delete:
-                            with st.expander(
-                                f"🗑️ Dictados huérfanos ({len(_to_delete)})",
-                                expanded=True,
-                            ):
-                                for it in _to_delete:
-                                    st.write(
-                                        f"- `{it['dictado_codigo']}` "
-                                        f"({it['materia_codigo']})"
-                                    )
-                        if _keep_skip:
-                            with st.expander(
-                                f"⚠️ Existen pero la regla dice que no "
-                                f"({len(_keep_skip)})",
-                                expanded=False,
-                            ):
-                                st.caption(
-                                    "Los dejamos como están. Borralos "
-                                    "manualmente desde la grilla si "
-                                    "querés."
-                                )
-                                for it in _keep_skip:
-                                    st.write(
-                                        f"- **{it['materia_codigo']}** — "
-                                        f"{it['materia_nombre']}  \n"
-                                        f"  _{it['razon']}_"
-                                    )
-                        _ac1, _ac2, _ = st.columns([1, 1, 3])
-                        with _ac1:
-                            if st.button(
-                                "Aplicar sincronización",
-                                type="primary",
-                                key="btn_apply_sync",
-                                disabled=(_n_changes == 0),
-                            ):
-                                with next(get_session()) as session:
-                                    res = sync_dictados_para_ciclo(
-                                        session, sel_ciclo_dict, apply=True,
-                                    )
-                                st.success(
-                                    f"{res.n_changes} cambio(s) aplicado(s)."
-                                )
-                                st.session_state.pop(
-                                    "dict_sync_preview", None,
-                                )
-                                st.session_state.pop(
-                                    "dict_pending_count", None,
-                                )
-                                st.session_state["dict_resync_pending"] = True
-                                st.rerun()
-                        with _ac2:
-                            if st.button(
-                                "Cancelar", key="btn_cancel_sync",
-                            ):
-                                st.session_state.pop(
-                                    "dict_sync_preview", None,
-                                )
-                                st.rerun()
 
             st.divider()
 
@@ -722,7 +589,7 @@ with tab_dictados:
             #
             # Un selector con `key` tiene una copia del valor en el servidor
             # (session_state) y otra en el navegador. Tras una acción que
-            # cambió la base (Omitir/Promover en regla, Aplicar, Descartar,
+            # cambió la base (Recursado de la materia, Guardar, Descartar,
             # Crear dictados...) el selector se vuelve a crear, pero si no se
             # le asigna el valor explícitamente el navegador sigue mostrando
             # el viejo hasta navegar a otra página. `reconciliar_widget`
@@ -818,43 +685,38 @@ with tab_dictados:
                 "ℹ️ Cómo funciona esta página", expanded=False,
             ):
                 st.markdown(
-                    "**Divergencias entre plan y regla** se muestran en "
-                    "el panel de arriba con acciones fila-a-fila:\n\n"
-                    "- **➕ Materias del plan sin dictado**: la regla "
-                    "actual permite crearlas — apretá `[✅ Crear]` (una) "
-                    "o el botón masivo del panel (todas) para que "
-                    "aparezcan.\n"
-                    "- **🗑️ Dictados huérfanos**: existen pero la materia "
-                    "ya no está en el plan del ciclo.\n"
-                    "- **⚠️ Existen pero la regla dice que no**: "
-                    "dictados que se crearon a mano (o antes de un "
-                    "cambio de política). `[🗑️ Borrar]` para sacarlos "
-                    "o `[⬆️ Promover a regla]` para actualizar la "
-                    "política.\n\n"
-                    "**En la grilla por carrera** cada fila tiene:\n\n"
-                    "- 📚 Selector **Recursado (materia)** (Según Carrera "
-                    "/ Sí / No): es un atributo de la **materia**, vale "
-                    "para **todos los ciclos**, no sólo para éste. "
-                    "Cambiarlo no crea ni borra dictados de este ciclo: "
-                    "para alinearlos usá **🔄 Sincronizar según reglas**.\n"
-                    "- Botón **🗑️ Borrar** para eliminar el dictado del "
-                    "ciclo.\n"
-                    "- 📆 Selector **Virtual (este ciclo)** de 3 estados "
-                    "(Heredar / Virtual / Presencial): es un atributo "
-                    "del **dictado**, vale **sólo para este ciclo**. Los "
-                    "horarios individuales pueden también ser marcados "
-                    "como virtuales desde la grilla del plan.\n\n"
-                    "**Tu cambio se guarda distinto según el control:** "
-                    "los selectores de Recursado y Virtual quedan como "
-                    "*cambios pendientes* hasta que apretes **💾 Aplicar**; "
-                    "los botones del panel y el interruptor de la carrera "
-                    "se guardan al instante."
+                    "**Un dictado** es 'esta materia se dicta en este "
+                    "ciclo'. Si existe la fila, se dicta; para que no se "
+                    "dicte, se borra.\n\n"
+                    "**Recursado** es: *¿la materia se dicta también en el "
+                    "otro cuatrimestre* (el que no le corresponde según el "
+                    "plan)? Se define por carrera ('La carrera dicta "
+                    "recursado') y se puede cambiar materia por materia "
+                    "(Como la carrera / Sí / No). **Son datos del "
+                    "catálogo: valen para todos los ciclos.**\n\n"
+                    "**Un botón, un efecto:**\n\n"
+                    "- **➕ Crear los dictados que faltan** sólo crea; "
+                    "nunca borra.\n"
+                    "- **🗑️ Borrar los dictados cuya materia ya no está en "
+                    "el plan** sólo borra (pide confirmar).\n"
+                    "- **🚫 / ✔️ Recursado de la materia** guarda el valor "
+                    "en el catálogo; el dictado de este ciclo no cambia.\n\n"
+                    "**🔶 Excepción** es un dictado que existe aunque "
+                    "Recursado dice que la materia no se dicta en este "
+                    "cuatrimestre, o una modalidad (virtual/presencial) "
+                    "distinta a la de la materia. Se marca para que se vea; "
+                    "no se borra solo.\n\n"
+                    "**Cómo se guarda cada cosa:** los selectores de "
+                    "Recursado de la materia y Modalidad en este ciclo "
+                    "quedan como *cambios sin guardar* hasta que apretes "
+                    "**💾 Guardar**; los botones del panel y el interruptor "
+                    "de la carrera se guardan al instante."
                 )
 
             st.caption(
-                "📚 **Recursado (materia)** es un atributo de la materia: "
-                "vale para **todos los ciclos**. 📆 **Virtual (este "
-                "ciclo)** es del dictado: vale **sólo para este ciclo**."
+                "📚 **Recursado de la materia** es un dato del catálogo: "
+                "vale para **todos los ciclos**. 📆 **Modalidad en este "
+                "ciclo** es del dictado: vale **sólo para este ciclo**."
             )
 
             st.divider()
@@ -968,7 +830,7 @@ with tab_dictados:
             # hace clicks rápidos en sucesión, lo que cancelaba commits
             # intermedios y hacía "perder" cambios. Acá detectamos diff
             # entre `session_state` y DB para mostrar un panel de
-            # "Cambios pendientes" + botón único de aplicación.
+            # "Cambios sin guardar" + botón único para guardarlos.
             #
             # Set de prefijos de keys que monitoreamos.
             _BATCH_PREFIXES = ("virtual_", "rec_mat_")
@@ -1058,20 +920,20 @@ with tab_dictados:
                 return _dedup
 
             _pendientes = _detectar_pendientes()
-            # Persistir conteo para guard del próximo render (Recalcular
-            # / Crear Dictados leen este flag al inicio del flujo).
+            # Persistir conteo para guard del próximo render ("Crear
+            # dictados" lee este flag al inicio del flujo).
             st.session_state["dict_pending_count"] = len(_pendientes)
             if _pendientes:
                 with st.container(border=True):
                     st.markdown(
-                        f"### ⏳ Cambios pendientes ({len(_pendientes)})"
+                        f"### ⏳ Cambios sin guardar ({len(_pendientes)})"
                     )
                     st.caption(
-                        "Los selectores de **Recursado (materia, todos los "
-                        "ciclos)** y **Virtual (sólo este ciclo)** **no se "
-                        "aplican al instante**: "
+                        "Los selectores de **Recursado de la materia (todos "
+                        "los ciclos)** y **Modalidad en este ciclo** **no se "
+                        "guardan al instante**: "
                         "se acumulan acá hasta que apretes "
-                        "**💾 Aplicar cambios**. Esto evita que Streamlit "
+                        "**💾 Guardar**. Esto evita que Streamlit "
                         "pierda cambios cuando hacés clicks rápidos "
                         "consecutivos (cada cambio dispararía un rerun "
                         "que interrumpe el commit anterior)."
@@ -1079,11 +941,11 @@ with tab_dictados:
                     _rows_pend = []
                     for p in _pendientes:
                         if p["tipo"] == "recursado":
-                            _attr_lbl = "Recursado (materia, todos los ciclos)"
+                            _attr_lbl = "Recursado de la materia (todos los ciclos)"
                             _act = str(p["actual"])
                             _new = str(p["nuevo"])
                         else:
-                            _attr_lbl = "Virtual (sólo este ciclo)"
+                            _attr_lbl = "Modalidad en este ciclo"
                             # `actual` y `nuevo` son labels del selectbox
                             # de 3 estados (Heredar / Virtual / Presencial).
                             _act = str(p["actual"])
@@ -1105,7 +967,7 @@ with tab_dictados:
                     _ap1, _ap2, _ap3 = st.columns([1.4, 1.4, 4])
                     with _ap1:
                         if st.button(
-                            f"💾 Aplicar {len(_pendientes)} cambio(s)",
+                            f"💾 Guardar {len(_pendientes)} cambio(s)",
                             type="primary",
                             key="btn_apply_batch_pending",
                         ):
@@ -1169,7 +1031,7 @@ with tab_dictados:
                             st.rerun()
                     with _ap2:
                         if st.button(
-                            "🚫 Descartar cambios",
+                            "↩️ Descartar",
                             key="btn_discard_batch_pending",
                             help=(
                                 "Limpia el session_state de los widgets "
@@ -1276,7 +1138,7 @@ with tab_dictados:
                 # usuario hace clicks rápidos en sucesión, lo que puede
                 # cancelar commits intermedios y hacer "perder" cambios.
                 # El batch evita eso porque hay una única transacción al
-                # apretar "Aplicar cambios" abajo.
+                # apretar "Guardar" abajo.
                 _virtual_key = (
                     f"virtual_{key_ns}_{carrera_cod}_{d.id}"
                     if d is not None else ""
@@ -1362,7 +1224,7 @@ with tab_dictados:
 
                 # Override de dicta_recursado por materia (3 estados).
                 # Sin commit aquí: el valor queda en session_state[_rec_key]
-                # y se aplica desde el botón "Aplicar cambios" abajo.
+                # y se guarda desde el botón "Guardar" abajo.
                 with col_rec:
                     _rec_options = ["Según Carrera", "Sí", "No"]
                     _curr_idx = (
@@ -1378,9 +1240,8 @@ with tab_dictados:
                             "Atributo de la MATERIA: vale para todos los "
                             "ciclos, no sólo para éste. Según Carrera: usa "
                             "la regla de la carrera. Sí / No: la fuerza "
-                            "para esta materia. Se guarda con 💾 Aplicar "
-                            "cambios y no crea ni borra dictados de este "
-                            "ciclo."
+                            "para esta materia. Se guarda con 💾 Guardar y "
+                            "no crea ni borra dictados de este ciclo."
                         ),
                     )
 
@@ -1539,7 +1400,7 @@ with tab_dictados:
                                     _carr.dicta_recursado,
                                 )
                                 _new_rec = st.toggle(
-                                    "🎓 Carrera dicta recursado (todos los ciclos)",
+                                    "🎓 La carrera dicta recursado",
                                     key=_tk,
                                     help=(
                                         "Atributo de la CARRERA: vale para "
@@ -1562,11 +1423,11 @@ with tab_dictados:
                                             _ds.add(_c_db)
                                             _ds.commit()
                                     st.toast(
-                                        f"{carrera_cod}: dicta_recursado = "
-                                        f"{'Sí' if _new_rec else 'No'}. "
-                                        "Vale para todos los ciclos. Apretá "
-                                        "🔄 Sincronizar según reglas arriba "
-                                        "para alinear dictados existentes."
+                                        f"{carrera_cod}: La carrera dicta "
+                                        f"recursado = {'Sí' if _new_rec else 'No'} "
+                                        "(todos los ciclos). Mirá el panel de "
+                                        "arriba: ahí se ve qué dictados "
+                                        "faltan o son excepciones."
                                     )
                                     st.rerun()
                             with _cc2:
@@ -1593,7 +1454,8 @@ with tab_dictados:
                                             "Cambiar la versión del plan asignada "
                                             "a esta carrera en este ciclo. Las "
                                             "materias del plan nuevo pueden diferir; "
-                                            "tocá 🔄 Sincronizar según reglas después para alinear."
+                                            "el panel de arriba muestra qué dictados "
+                                            "faltan o sobran."
                                         ),
                                     )
                                     if _curr_pv_id and _new_pv != _curr_pv_id:
@@ -1605,7 +1467,8 @@ with tab_dictados:
                                         if _ok:
                                             st.toast(
                                                 f"Plan de {carrera_cod} cambiado. "
-                                                "Apretá 🔄 Sincronizar según reglas arriba."
+                                                "El panel de arriba muestra qué dictados "
+                                                "faltan o sobran."
                                             )
                                             st.rerun()
                                 elif _avail:
@@ -1797,5 +1660,5 @@ with tab_dictados:
 
             # Nota: ya no hay batch save. Los toggles Activo/Virtual
             # se persisten on-change. El toggle Activo además registra
-            # un override manual que sobrevive a "Recalcular según
+            # un override manual que sobrevive a "Crear dictados según
             # reglas" (salvo que se active "Pisar overrides").

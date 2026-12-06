@@ -38,148 +38,216 @@ PAGINA = Path(__file__).resolve().parents[1] / "app" / "pages" / "4_📆_Ciclos.
 # Panel: render real con AppTest, sin base (los botones se parchean)
 # ---------------------------------------------------------------------------
 
-def _panel_script(n_create: int, n_delete: int) -> None:
+def _panel_script(n_create: int, n_delete: int, n_exc: int = 0) -> None:
     from src.services.dictado_service import DriftSummary
     from src.ui.divergencias_panel import render_panel_divergencias
 
+    def item(prefijo, i, **extra):
+        return {
+            "materia_codigo": f"{prefijo}{i}", "materia_nombre": f"{prefijo} {i}",
+            "carrera_nombre": "Carrera", "razon": "falta",
+            "anio_plan": 1, "cuatrimestre_plan": "1C",
+            "dictado_id": f"id{prefijo}{i}", "dictado_codigo": f"{prefijo}{i}-2026-1C",
+            "omitir_sin_efecto": None, **extra,
+        }
     drift = DriftSummary(
-        to_create=[
-            {
-                "materia_codigo": f"C{i}", "materia_nombre": f"Crear {i}",
-                "carrera_nombre": "Carrera", "razon": "falta",
-                "anio_plan": 1, "cuatrimestre_plan": "1C",
-            }
-            for i in range(n_create)
-        ],
-        to_delete=[
-            {
-                "materia_codigo": f"D{i}", "materia_nombre": f"Huerfana {i}",
-                "dictado_id": f"id{i}", "dictado_codigo": f"D{i}-2026-1C",
-            }
-            for i in range(n_delete)
-        ],
+        to_create=[item("C", i) for i in range(n_create)],
+        to_delete=[item("D", i) for i in range(n_delete)],
+        rule_says_skip_but_exists=[item("E", i) for i in range(n_exc)],
     )
     render_panel_divergencias("2026-1C", drift)
 
 
 @pytest.fixture
 def llamadas(monkeypatch):
-    """Parchea la base y el servicio del panel; registra las llamadas."""
-    reg = SimpleNamespace(sync=[], promover=[])
+    """Parchea la base y los servicios del panel; registra las llamadas."""
+    reg = SimpleNamespace(borrar=[], promover=[], crear=[])
 
-    def fake_sync(_s, ciclo_id, apply=False):
-        reg.sync.append((ciclo_id, apply))
-        return SimpleNamespace(n_changes=0, to_create=[], to_delete=[])
+    def fake_borrar(_s, ciclo_id, dictado_id):
+        reg.borrar.append((ciclo_id, dictado_id))
+        return True
 
     def fake_promover(_s, materia, ciclo_id, accion):
         reg.promover.append((materia, accion))
         return True
 
+    def fake_crear(_s, ciclo_id, materia):
+        reg.crear.append((ciclo_id, materia))
+
     monkeypatch.setattr(divergencias_panel, "get_session",
                         lambda: iter([contextlib.nullcontext()]))
     monkeypatch.setattr(divergencias_panel, "change_context",
                         lambda **kw: contextlib.nullcontext())
-    monkeypatch.setattr(divergencias_panel, "sync_dictados_para_ciclo", fake_sync)
+    monkeypatch.setattr(divergencias_panel, "borrar_dictado_de_ciclo", fake_borrar)
     monkeypatch.setattr(divergencias_panel, "promover_a_regla", fake_promover)
+    monkeypatch.setattr(divergencias_panel, "create_dictado_for_materia", fake_crear)
     return reg
 
 
-def _panel(n_create: int, n_delete: int) -> AppTest:
-    at = AppTest.from_function(_panel_script, args=(n_create, n_delete))
+def _panel(n_create: int, n_delete: int, n_exc: int = 0) -> AppTest:
+    at = AppTest.from_function(_panel_script, args=(n_create, n_delete, n_exc))
     at.run()
     assert not at.exception, at.exception
     return at
 
 
-def _boton_aplicar(at: AppTest):
-    return at.button(key="btn_apply_all_divergencias_2026-1C")
-
-
 def _textos(at: AppTest) -> str:
     partes = [m.value for m in at.markdown] + [c.value for c in at.caption]
-    partes += [w.value for w in at.warning]
+    partes += [w.value for w in at.warning] + [t.value for t in at.toast]
+    partes += [e.label for e in at.expander]
     return "\n".join(partes)
 
 
-def test_boton_con_ambas_cosas_dice_cuantos_crea_y_cuantos_borra(llamadas):
+def _claves(at: AppTest) -> set:
+    return {b.key for b in at.button}
+
+
+# --- etiquetas puras ------------------------------------------------------
+
+@pytest.mark.parametrize("n,esperado", [
+    (0, "➕ Crear dictados (ya están todos)"),
+    (1, "➕ Crear el dictado que falta"),
+    (3, "➕ Crear los 3 dictados que faltan"),
+])
+def test_etiqueta_crear_faltantes(n, esperado):
+    assert divergencias_panel.etiqueta_crear_faltantes(n) == esperado
+
+
+@pytest.mark.parametrize("n,esperado", [
+    (1, "🗑️ Borrar el dictado cuya materia ya no está en el plan"),
+    (23, "🗑️ Borrar los 23 dictados cuya materia ya no está en el plan"),
+])
+def test_etiqueta_borrar_huerfanos(n, esperado):
+    assert divergencias_panel.etiqueta_borrar_huerfanos(n) == esperado
+
+
+# --- título y secciones ---------------------------------------------------
+
+def test_el_titulo_dice_que_falta_que_sobra_y_cuantas_excepciones(llamadas):
+    texto = _textos(_panel(3, 23, 5))
+    assert "El ciclo no coincide con el plan" in texto
+    assert "faltan 3" in texto and "sobran 23" in texto
+    assert "🔶 5 excepciones" in texto
+    for viejo in ("Divergencias", "la regla dice que no", "huérfanos", "Aplicar todo"):
+        assert viejo not in texto, viejo
+
+
+def test_las_secciones_hablan_de_faltan_sobran_y_excepciones(llamadas):
+    at = _panel(3, 23, 5)
+    etiquetas = [e.label for e in at.expander]
+    assert any(e.startswith("➕ Faltan estos dictados (3)") for e in etiquetas)
+    assert any(e.startswith("🗑️ Sobran") and "(23)" in e for e in etiquetas)
+    assert any(e.startswith("🔶 Excepciones") and "(5)" in e for e in etiquetas)
+
+
+# --- borrado masivo (sólo borra) -------------------------------------------
+
+def test_no_hay_boton_masivo_que_mezcle_crear_y_borrar(llamadas):
     at = _panel(3, 23)
-    label = _boton_aplicar(at).label
-    assert "Aplicar todo" in label
-    assert "3 a crear" in label
-    assert "23 a borrar" in label
+    assert "btn_apply_all_divergencias_2026-1C" not in _claves(at)
+    assert "Aplicar todo" not in " ".join(b.label for b in at.button)
 
 
-def test_boton_sin_huerfanos_se_llama_crear_los_faltantes(llamadas):
-    at = _panel(3, 0)
-    assert _boton_aplicar(at).label == "⚡ Crear los 3 faltantes"
-
-
-def test_boton_solo_huerfanos_dice_borrar(llamadas):
-    at = _panel(0, 23)
-    assert _boton_aplicar(at).label == "⚡ Borrar los 23 huérfanos"
-
-
-def test_sin_huerfanos_aplica_directo_sin_confirmar(llamadas):
-    at = _panel(3, 0)
-    _boton_aplicar(at).click()
-    at.run()
-    assert llamadas.sync == [("2026-1C", True)]
-
-
-def test_con_huerfanos_el_primer_clic_pide_confirmacion_y_no_borra(llamadas):
+def test_el_boton_masivo_solo_borra_y_dice_cuantos(llamadas):
     at = _panel(3, 23)
-    _boton_aplicar(at).click()
+    assert at.button(key="btn_borrar_huerfanos_2026-1C").label == (
+        "🗑️ Borrar los 23 dictados cuya materia ya no está en el plan"
+    )
+
+
+def test_sin_huerfanos_no_hay_boton_de_borrar(llamadas):
+    assert "btn_borrar_huerfanos_2026-1C" not in _claves(_panel(3, 0))
+
+
+def test_el_primer_clic_pide_confirmacion_y_no_borra(llamadas):
+    at = _panel(3, 23)
+    at.button(key="btn_borrar_huerfanos_2026-1C").click()
     at.run()
-    assert llamadas.sync == []
+    assert llamadas.borrar == []
     texto = _textos(at)
-    assert "23" in texto and "huérfano" in texto
-    assert "3" in texto
-    claves = {b.key for b in at.button}
-    assert "btn_apply_all_confirm_2026-1C" in claves
-    assert "btn_apply_all_cancel_2026-1C" in claves
+    assert "23" in texto and "sin dictado" in texto  # las clases quedan sin dictado
+    assert "btn_borrar_huerfanos_confirm_2026-1C" in _claves(at)
+    assert "btn_borrar_huerfanos_cancel_2026-1C" in _claves(at)
 
 
-def test_confirmar_aplica_una_sola_vez(llamadas):
+def test_confirmar_borra_todos_los_huerfanos_y_nada_mas(llamadas):
+    at = _panel(3, 4)
+    at.button(key="btn_borrar_huerfanos_2026-1C").click()
+    at.run()
+    at.button(key="btn_borrar_huerfanos_confirm_2026-1C").click()
+    at.run()
+    assert [d for _, d in llamadas.borrar] == [f"idD{i}" for i in range(4)]
+    assert llamadas.crear == []  # ya no crea nada
+
+
+def test_cancelar_no_borra_y_vuelve_al_boton(llamadas):
     at = _panel(3, 23)
-    _boton_aplicar(at).click()
+    at.button(key="btn_borrar_huerfanos_2026-1C").click()
     at.run()
-    at.button(key="btn_apply_all_confirm_2026-1C").click()
+    at.button(key="btn_borrar_huerfanos_cancel_2026-1C").click()
     at.run()
-    assert llamadas.sync == [("2026-1C", True)]
+    assert llamadas.borrar == []
+    assert "btn_borrar_huerfanos_2026-1C" in _claves(at)
 
 
-def test_cancelar_no_aplica_y_vuelve_al_boton(llamadas):
-    at = _panel(3, 23)
-    _boton_aplicar(at).click()
+# --- botones por fila: dicen el efecto neto --------------------------------
+
+def test_los_botones_de_fila_dicen_el_efecto_neto(llamadas):
+    at = _panel(2, 1, 1)
+    assert at.button(key="btn_create_2026-1C_C0").label == "✅ Crear dictado"
+    assert at.button(key="btn_skip_rule_2026-1C_C0").label == "🚫 Recursado de la materia: No"
+    assert at.button(key="btn_promote_2026-1C_E0").label == "✔️ Recursado de la materia: Sí"
+    assert at.button(key="btn_delete_orphan_2026-1C_idD0").label == "🗑️ Borrar dictado"
+    assert at.button(key="btn_delete_keep_2026-1C_idE0").label == "🗑️ Borrar dictado"
+
+
+def test_los_masivos_de_recursado_dicen_el_valor_y_cuantas_materias(llamadas):
+    at = _panel(3, 0, 5)
+    assert at.button(key="btn_bulk_omitir_2026-1C").label == "🚫 Recursado: No en las 3 materias"
+    assert at.button(key="btn_bulk_promover_2026-1C").label == "✔️ Recursado: Sí en las 5 materias"
+    assert _panel(1, 0, 1).button(key="btn_bulk_omitir_2026-1C").label == "🚫 Recursado: No en 1 materia"
+
+
+def test_confirmacion_del_masivo_dice_el_valor_y_el_alcance(llamadas):
+    at = _panel(3, 0)
+    at.button(key="btn_bulk_omitir_2026-1C").click()
     at.run()
-    at.button(key="btn_apply_all_cancel_2026-1C").click()
-    at.run()
-    assert llamadas.sync == []
-    assert "btn_apply_all_divergencias_2026-1C" in {b.key for b in at.button}
+    texto = _textos(at)
+    assert "Recursado = No" in texto and "3 materias" in texto
+    assert "todos los ciclos" in texto and "no crea ni borra dictados de este ciclo" in texto
 
 
-def test_el_panel_explica_la_diferencia_con_crear_dictados(llamadas):
-    texto = _textos(_panel(3, 23))
-    assert "Crear Dictados" in texto
-    assert "nunca borra" in texto
-
-
-def test_omitir_en_regla_aclara_que_es_de_la_materia_y_no_cambia_el_ciclo(llamadas):
+def test_omitir_en_regla_dice_el_valor_guardado_y_que_el_ciclo_no_cambia(llamadas):
     at = _panel(3, 0)
     boton = at.button(key="btn_skip_rule_2026-1C_C0")
     ayuda = boton.proto.help
-    assert "materia" in ayuda
-    assert "todos los ciclos" in ayuda
+    assert "Recursado = No" in ayuda and "todos los ciclos" in ayuda
     boton.click()
     at.run()
     assert llamadas.promover == [("C0", "omitir-en-regla")]
     aviso = " ".join(t.value for t in at.toast)
-    assert "materia" in aviso
+    assert "Recursado de la materia = No" in aviso
     assert "este ciclo no cambia" in aviso.lower()
 
 
+def test_promover_dice_el_valor_guardado_y_que_el_ciclo_no_cambia(llamadas):
+    at = _panel(0, 0, 2)
+    at.button(key="btn_promote_2026-1C_E0").click()
+    at.run()
+    assert llamadas.promover == [("E0", "crear-en-regla")]
+    aviso = " ".join(t.value for t in at.toast)
+    assert "Recursado de la materia = Sí" in aviso
+    assert "este ciclo no cambia" in aviso.lower()
+
+
+def test_el_panel_no_explica_con_parrafos_lo_que_el_boton_ya_dice(llamadas):
+    texto = _textos(_panel(3, 23, 5))
+    assert "Crear Dictados" not in texto
+    assert "nunca borra" not in texto
+
+
 # ---------------------------------------------------------------------------
-# Página: los atributos de la materia se distinguen de los del ciclo
+# Página: textos del código fuente que no pasan por AppTest
 # ---------------------------------------------------------------------------
 
 @pytest.fixture(scope="module")
@@ -187,21 +255,23 @@ def pagina() -> str:
     return PAGINA.read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("frase", [
-    "📚 Recursado (materia)",
-    "📆 Virtual (este ciclo)",
-    "Recursado (materia, todos los ciclos)",
-    "Virtual (sólo este ciclo)",
-    "sólo agrega los que faltan",
-    "nunca borra",
+@pytest.mark.parametrize("viejo", [
+    "Sincronizar", "🔄", "[⚡ Aplicar todo]", "Recalcular",
+    "Aplicar cambios", "Cambios pendientes",
 ])
-def test_la_pagina_rotula_el_alcance_de_cada_atributo(pagina, frase):
-    assert frase in pagina
+def test_la_pagina_ya_no_nombra_botones_ni_textos_que_cambiaron(pagina, viejo):
+    assert viejo not in pagina
 
 
-def test_la_pagina_ya_no_nombra_botones_que_no_existen(pagina):
-    assert "🔄 Recalcular" not in pagina  # el botón se llama "Sincronizar según reglas"
-    assert "[⚡ Aplicar todo]" not in pagina  # el botón cambió de nombre
+@pytest.mark.parametrize("nuevo", [
+    "Cambios sin guardar",
+    "Recursado de la materia (todos los ciclos)",
+    "Modalidad en este ciclo",
+    "🎓 La carrera dicta recursado",
+    "Materias con Recursado propio (Sí/No)",
+])
+def test_la_pagina_usa_los_textos_nuevos(pagina, nuevo):
+    assert nuevo in pagina
 
 
 # ---------------------------------------------------------------------------
@@ -392,7 +462,7 @@ def test_omitir_todas_cuenta_y_aplica_solo_las_que_tienen_efecto(llamadas):
     at = AppTest.from_function(_panel_omitir_script, args=("Compartida.",))
     at.run()
     bulk = at.button(key="btn_bulk_omitir_2026-1C")
-    assert "(1)" in bulk.label  # sólo EFECTIVA
+    assert "1 materia" in bulk.label  # sólo EFECTIVA
     bulk.click()
     at.run()
     at.button(key="btn_bulk_confirm_omitir_2026-1C").click()
