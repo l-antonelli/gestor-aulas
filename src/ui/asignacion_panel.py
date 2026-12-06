@@ -1188,6 +1188,18 @@ def _aviso_sin_prueba_de_optimalidad(run: LPRunDB) -> str | None:
     return None
 
 
+def _horarios_sin_aula_a_mostrar(veredicto: dict) -> list:
+    """Horarios que el veredicto puede listar como «sin aula».
+
+    Sólo una corrida ``optimal`` escribe aulas; con otro estado el plan
+    conserva las que tenía. Las corridas viejas guardaron igual la lista de
+    lo que faltaba en la solución, así que se filtra también al leer.
+    """
+    if veredicto.get("status") != "optimal":
+        return []
+    return veredicto.get("horarios_sin_asignar") or []
+
+
 def _render_veredicto(run: LPRunDB) -> None:
     """Extrae y renderiza el bloque `veredicto` del details_json."""
     import json
@@ -1237,8 +1249,8 @@ def _render_veredicto(run: LPRunDB) -> None:
                     st.caption(f"(+ {len(bloqueos) - 10} más)")
 
         # Horarios sin asignar (si LP corrió pero dejó horarios afuera).
-        sin_asig = veredicto.get("horarios_sin_asignar") or []
-        if sin_asig and status != "infeasible_estructural":
+        sin_asig = _horarios_sin_aula_a_mostrar(veredicto)
+        if sin_asig:
             with st.expander(
                 f"❓ {len(sin_asig)} horario(s) presenciales sin aula",
                 expanded=False,

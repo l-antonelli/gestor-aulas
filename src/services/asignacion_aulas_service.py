@@ -1505,11 +1505,16 @@ def persist_run(
     # (o si se saltó por infactibilidad estructural), qué causa
     # concreta hay (con lista de bloqueos), qué horarios quedaron
     # sin aula y qué restricciones estaban activas con qué valor.
+    # Sólo una corrida optimal escribe aulas (``apply_solution``). Con
+    # cualquier otro estado el plan conserva las que tenía, así que sus
+    # horarios no están «sin aula»: la lista queda vacía.
     horarios_sin_asignar = [
         h.id for h in inputs.horarios
-        if h.id not in solution.x_assignments
+        if solution.status == "optimal"
+        and h.id not in solution.x_assignments
         and h.id not in inputs.no_ocupa_aula_ids
     ]
+    plan_sin_cambios = " Esta corrida no cambió las aulas del plan."
     if solution.status == "optimal":
         veredicto_status = "optimal"
         resumen = (
@@ -1531,6 +1536,7 @@ def persist_run(
             f"❌ El plan es infactible estructuralmente. Se detectaron "
             f"{reporte_estructural.n_bloqueos()} bloqueo(s) antes de "
             "correr el solver — corregilos y volvé a intentar."
+            + plan_sin_cambios
         )
         causa = (
             f"{reporte_estructural.n_bloqueos()} bloqueo(s) por reglas: "
@@ -1547,6 +1553,7 @@ def persist_run(
             "❌ El solver reportó infactibilidad. Revisá el detalle "
             "abajo para ver qué combinación de restricciones causa "
             "el problema (diagnóstico estructural o IIS)."
+            + plan_sin_cambios
         )
         causa = solution.error_message or "Sin causa identificable."
     elif solution.status == "timeout":
@@ -1555,7 +1562,7 @@ def persist_run(
             f"⏱ Se agotó el tiempo máximo del solver "
             f"({config.timeout_seconds}s) sin encontrar ninguna solución. "
             "Aumentá el tiempo máximo o revisá si hay una causa "
-            "estructural."
+            "estructural." + plan_sin_cambios
         )
         causa = "Timeout del solver."
     else:
@@ -1563,6 +1570,7 @@ def persist_run(
         resumen = (
             f"⚠️ Estado inesperado del solver: {solution.status}. "
             f"{solution.error_message or ''}"
+            + plan_sin_cambios
         )
         causa = solution.error_message
     details["veredicto"] = {
