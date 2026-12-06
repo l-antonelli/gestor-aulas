@@ -220,3 +220,66 @@ class TestAvisoDelPanel:
         assert _aviso_sin_prueba_de_optimalidad(
             LPRunDB(plan_cursada_id="plan-1", status="optimal", details_json=None)
         ) is None
+
+
+@pytest.fixture
+def corte_infactible(monkeypatch):
+    """CBC declara el modelo infactible."""
+
+    def solve_infactible(self, solver=None, **kw):
+        self.status = pulp.LpStatusInfeasible
+        self.sol_status = pulp.LpSolutionInfeasible
+        return pulp.LpStatusInfeasible
+
+    monkeypatch.setattr(pulp.LpProblem, "solve", solve_infactible)
+
+
+def _con_aula_previa(session: Session) -> None:
+    """El plan ya tenía aula antes de la corrida."""
+    h = session.get(HorarioDB, "h-1")
+    h.aula_id = "t1"
+    session.add(h)
+    session.commit()
+
+
+class TestCorridaSinSolucionNoTocaElPlan:
+    """C4 de la revisión final: sin solución el plan conserva sus aulas, así
+    que el veredicto no puede listar los horarios como «sin aula»."""
+
+    @pytest.mark.parametrize("fixture", ["corte_sin_solucion", "corte_infactible"])
+    def test_el_veredicto_no_lista_horarios_sin_aula(
+        self, session, request, fixture,
+    ):
+        request.getfixturevalue(fixture)
+        _seed_plan_factible(session)
+        _con_aula_previa(session)
+        run = run_lp(session, "plan-1", config=LPConfig(timeout_seconds=30))
+        v = _veredicto(run)
+        assert run.status != "optimal"
+        assert v["horarios_sin_asignar"] == []
+        assert "no cambió las aulas del plan" in v["resumen"]
+        # y es verdad: el horario conserva su aula
+        session.expire_all()
+        assert session.get(HorarioDB, "h-1").aula_id == "t1"
+
+    def test_corrida_optima_no_dice_que_dejo_el_plan_igual(self, session):
+        _seed_plan_factible(session)
+        run = run_lp(session, "plan-1", config=LPConfig(timeout_seconds=30))
+        v = _veredicto(run)
+        assert v["status"] == "optimal"
+        assert v["horarios_sin_asignar"] == []
+        assert "no cambió las aulas del plan" not in v["resumen"]
+
+    def test_el_panel_no_muestra_la_lista_de_corridas_viejas_sin_solucion(self):
+        from src.ui.asignacion_panel import _horarios_sin_aula_a_mostrar
+
+        lista = ["h-1", "h-2"]
+        assert _horarios_sin_aula_a_mostrar(
+            {"status": "timeout", "horarios_sin_asignar": lista}
+        ) == []
+        assert _horarios_sin_aula_a_mostrar(
+            {"status": "infeasible", "horarios_sin_asignar": lista}
+        ) == []
+        assert _horarios_sin_aula_a_mostrar(
+            {"status": "optimal", "horarios_sin_asignar": lista}
+        ) == lista
