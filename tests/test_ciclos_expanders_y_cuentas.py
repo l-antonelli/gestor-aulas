@@ -7,7 +7,7 @@ import pytest
 from sqlmodel import Session, select
 
 from src.database.models import DictadoDB, MateriaDB
-from src.ui.expander_estado import expanded_tras_cambio
+from src.ui.expander_estado import actualizar_abiertos, esta_abierto
 
 from tests.test_ciclos_entrada import (  # noqa: F401  (fixtures y helpers)
     _abrir, _dictado_virtual, _hijos, _nuevas, _titulo_carrera, base_temporal,
@@ -16,37 +16,54 @@ from tests.test_ciclos_entrada import (  # noqa: F401  (fixtures y helpers)
 
 # --- V1: helper puro ----------------------------------------------------------
 
+def _t(**kw):
+    return dict(kw)
+
+
 def test_el_primer_render_no_abre_nada():
     estado: dict = {}
-    assert expanded_tras_cambio(estado, "K", "firma", "titulo 1") is False
+    actualizar_abiertos(estado, "f", _t(K="t", J="t"))
+    assert not esta_abierto(estado, "K") and not esta_abierto(estado, "J")
 
 
-def test_mismo_titulo_no_abre():
+def test_mismos_titulos_no_abren():
     estado: dict = {}
-    expanded_tras_cambio(estado, "K", "f", "t")
-    assert expanded_tras_cambio(estado, "K", "f", "t") is False
+    actualizar_abiertos(estado, "f", _t(K="t"))
+    actualizar_abiertos(estado, "f", _t(K="t"))
+    assert not esta_abierto(estado, "K")
 
 
-def test_un_titulo_distinto_con_los_mismos_filtros_abre_y_queda_abierto():
+def test_si_cambia_el_titulo_de_uno_solo_se_abre_y_queda_abierto():
     estado: dict = {}
-    expanded_tras_cambio(estado, "K", "f", "t1")
-    assert expanded_tras_cambio(estado, "K", "f", "t2") is True
-    assert expanded_tras_cambio(estado, "K", "f", "t2") is True  # no se cierra solo
+    actualizar_abiertos(estado, "f", _t(K="t", J="t"))
+    actualizar_abiertos(estado, "f", _t(K="t nuevo", J="t"))
+    assert esta_abierto(estado, "K") and not esta_abierto(estado, "J")
+    actualizar_abiertos(estado, "f", _t(K="t nuevo", J="t"))  # otra pasada sin cambios
+    assert esta_abierto(estado, "K")
 
 
-def test_solo_se_abre_el_expander_que_cambio():
+def test_una_accion_masiva_que_cambia_varios_titulos_no_abre_ninguno():
     estado: dict = {}
-    for k in ("K", "J"):
-        expanded_tras_cambio(estado, k, "f", "t")
-    assert expanded_tras_cambio(estado, "K", "f", "t nuevo") is True
-    assert expanded_tras_cambio(estado, "J", "f", "t") is False
+    actualizar_abiertos(estado, "f", _t(K="t", J="t", C="t"))
+    actualizar_abiertos(estado, "f", _t(K="t1", J="t1", C="t"))
+    assert not esta_abierto(estado, "K") and not esta_abierto(estado, "J")
+
+
+def test_una_accion_masiva_no_cambia_lo_que_ya_estaba_abierto():
+    estado: dict = {}
+    actualizar_abiertos(estado, "f", _t(K="t", J="t", C="t"))
+    actualizar_abiertos(estado, "f", _t(K="t1", J="t", C="t"))   # K abierto por una acción local
+    actualizar_abiertos(estado, "f", _t(K="t2", J="t2", C="t"))  # acción masiva
+    assert esta_abierto(estado, "K") and not esta_abierto(estado, "J")
 
 
 def test_cambiar_los_filtros_no_abre_y_cierra_lo_abierto():
     estado: dict = {}
-    expanded_tras_cambio(estado, "K", "f1", "t1")
-    expanded_tras_cambio(estado, "K", "f1", "t2")           # abierto por una acción
-    assert expanded_tras_cambio(estado, "K", "f2", "t3") is False  # filtros nuevos: base limpia
+    actualizar_abiertos(estado, "f1", _t(K="t1"))
+    actualizar_abiertos(estado, "f1", _t(K="t2"))
+    assert esta_abierto(estado, "K")
+    actualizar_abiertos(estado, "f2", _t(K="t3"))
+    assert not esta_abierto(estado, "K")
 
 
 # --- V1: en la página -------------------------------------------------------------
@@ -64,6 +81,38 @@ def test_tras_crear_los_que_faltan_la_carrera_queda_abierta(base_temporal):
     at.run()
     assert not at.exception, at.exception
     assert _expander_k(at).proto.expanded is True
+
+
+def test_crear_los_que_faltan_en_varias_carreras_no_abre_ninguna(base_temporal):
+    import uuid
+    from datetime import date
+    from src.database.models import (
+        CarreraDB, CicloPlanVersionDB, PlanCarreraVersionDB, PlanEstudioDB,
+    )
+    eng, ids = base_temporal
+    _nuevas(eng, ids, carrera_dicta=True)  # K: M3 y M4 sin dictado
+    with Session(eng) as s:  # K2: una materia exclusiva, también sin dictado
+        s.add(CarreraDB(codigo="K2", nombre="Carrera K2"))
+        pv3 = PlanCarreraVersionDB(
+            id=str(uuid.uuid4()), carrera_codigo="K2", nombre="Plan K2",
+            fecha_creacion=date(2025, 1, 1),
+        )
+        s.add(pv3)
+        s.add(MateriaDB(codigo="X1", nombre="Materia X1", periodo="cuatrimestral", active=True))
+        s.flush()
+        s.add(CicloPlanVersionDB(ciclo_id="2026-1C", plan_version_id=pv3.id))
+        s.add(PlanEstudioDB(
+            plan_version_id=pv3.id, materia_codigo="X1", carrera_codigo="K2",
+            anio_plan=1, cuatrimestre_plan="1C",
+        ))
+        s.commit()
+    at = _abrir()
+    at.button(key="btn_create_dictados").click()
+    at.run()
+    assert not at.exception, at.exception
+    carreras = [e for e in at.expander if e.label.startswith("🎓")]
+    assert len(carreras) == 2
+    assert [e.proto.expanded for e in carreras] == [False, False]
 
 
 def test_tras_cambiar_la_modalidad_guardada_la_carrera_queda_abierta(base_temporal):

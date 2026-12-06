@@ -42,7 +42,7 @@ from src.ui.dictado_etiquetas import (
     virt_valor,
 )
 from src.ui.estado_widget import reconciliar_widget
-from src.ui.expander_estado import expanded_tras_cambio
+from src.ui.expander_estado import actualizar_abiertos, esta_abierto
 
 init_db()
 
@@ -850,7 +850,7 @@ with tab_dictados:
                     st.rerun()
             _force_state = st.session_state.get("dict_force_open")
             # Un expander no tiene `key`: si cambia su título (cada acción
-            # cambia los contadores) vuelve cerrado. `expanded_tras_cambio`
+            # cambia los contadores) vuelve cerrado. `actualizar_abiertos`
             # lo deja abierto cuando el título cambia por una acción, no por
             # cambiar el ciclo, los filtros o "abrir/cerrar todas".
             _firma_exp = (
@@ -858,7 +858,7 @@ with tab_dictados:
                 tuple(_anios_sel), tuple(_cuatris_sel), _opt_filt,
                 _force_state,
             )
-            _exp_carreras: dict = st.session_state.setdefault(
+            _exp_estado: dict = st.session_state.setdefault(
                 "_ciclos_expanders", {},
             )
 
@@ -1417,18 +1417,43 @@ with tab_dictados:
                                             "el plan asignado al ciclo."
                                         )
 
+            def _titulo_carrera(carrera_cod: str) -> str:
+                _filt = [it for it in items_by_carrera[carrera_cod] if _matches(it)]
+                return (
+                    f"🎓 {carrera_cod} · {carrera_nombres.get(carrera_cod, carrera_cod)}"
+                    f" — {_resumen_titulo(_filt)}"
+                )
+
+            def _titulo_comunes(carreras_sel: set) -> str:
+                _filt = [
+                    it for it in items_comunes_by_mat.values()
+                    if _matches(it) and (set(it["carreras"]) & carreras_sel)
+                ]
+                return f"🔗 Comunes — {_resumen_titulo(_filt)}"
+
+            # Pre-pasada: todos los títulos de esta pasada, para saber cuál
+            # cambió (una acción en ese expander: queda abierto) o cuáles
+            # (acción masiva: no se abre ninguno).
+            _titulos_exp = {c: _titulo_carrera(c) for c in items_by_carrera}
+            if items_comunes_by_mat:
+                _com_sel = st.session_state.get("dict_com_carreras_filt")
+                if _com_sel is None:
+                    _com_sel = {
+                        cc for it in items_comunes_by_mat.values()
+                        for cc in it["carreras"]
+                    }
+                _titulos_exp["comunes"] = _titulo_comunes(set(_com_sel))
+            actualizar_abiertos(_exp_estado, _firma_exp, _titulos_exp)
+
             for carrera_cod in sorted(items_by_carrera.keys()):
                 carrera_nombre = carrera_nombres.get(carrera_cod, carrera_cod)
                 items = items_by_carrera[carrera_cod]
                 # filter
                 items_filt = [it for it in items if _matches(it)]
-                _hdr = (
-                    f"🎓 {carrera_cod} · {carrera_nombre} — "
-                    f"{_resumen_titulo(items_filt)}"
-                )
+                _hdr = _titulo_carrera(carrera_cod)
 
-                _expanded = bool(_force_state) or expanded_tras_cambio(
-                    _exp_carreras, carrera_cod, _firma_exp, _hdr,
+                _expanded = bool(_force_state) or esta_abierto(
+                    _exp_estado, carrera_cod,
                 )
                 with st.expander(_hdr, expanded=_expanded):
                     # =================================================
@@ -1623,11 +1648,9 @@ with tab_dictados:
                 _n_opt = sum(
                     1 for it in _items_comunes_filt if it["pe"].optativa
                 )
-                _hdr_com = f"🔗 Comunes — {_resumen_titulo(_items_comunes_filt)}"
-                _expanded_com = bool(_force_state) or expanded_tras_cambio(
-                    st.session_state.setdefault("_ciclos_expanders_com", {}),
-                    "comunes", (_firma_exp, tuple(_carreras_de_comunes_filt)),
-                    _hdr_com,
+                _hdr_com = _titulo_comunes(_carr_filt_set)
+                _expanded_com = bool(_force_state) or esta_abierto(
+                    _exp_estado, "comunes",
                 )
 
                 with st.expander(_hdr_com, expanded=_expanded_com):
