@@ -1,8 +1,10 @@
 """Textos y confirmación de los botones de la página de Ciclos (D-027).
 
-- "Crear Dictados" sólo agrega; "Aplicar todo" agrega y borra huérfanos.
-- El botón del panel muestra cuántos se crean y cuántos se borran, y pide
-  confirmación en dos pasos sólo cuando hay huérfanos para borrar.
+- "Crear dictados" sólo agrega; el panel tiene un botón masivo que sólo borra
+  los huérfanos (D-029/D-037: ya no existe "Aplicar todo").
+- El botón del panel muestra cuántos se borran y pide confirmación en dos
+  pasos.
+- Una excepción 🔶 deliberada no cuenta como discrepancia (D-050, C9).
 - Los atributos que son de la MATERIA (global) se distinguen de los del
   ciclo.
 """
@@ -130,6 +132,28 @@ def test_el_titulo_dice_que_falta_que_sobra_y_cuantas_excepciones(llamadas):
     assert "🔶 5 excepciones" in texto
     for viejo in ("Divergencias", "la regla dice que no", "huérfanos", "Aplicar todo"):
         assert viejo not in texto, viejo
+
+
+@pytest.mark.parametrize("n,esperado", [(0, "🔶 0 excepciones"), (1, "🔶 1 excepción"), (2, "🔶 2 excepciones")])
+def test_el_titulo_concuerda_en_singular_y_plural(llamadas, n, esperado):
+    texto = _textos(_panel(1, 0, n))
+    assert esperado in texto
+    if n == 1:
+        assert "1 excepciones" not in texto
+
+
+def test_una_excepcion_sola_no_es_una_discrepancia(llamadas):
+    at = _panel(0, 0, 1)
+    texto = _textos(at)
+    assert "no coincide con el plan" not in texto
+    assert "El ciclo coincide con el plan" in texto
+    assert "🔶 1 excepción" in texto
+    assert not at.warning
+
+
+def test_con_faltantes_o_sobrantes_sigue_avisando_que_no_coincide(llamadas):
+    assert "no coincide con el plan" in _textos(_panel(1, 0, 2))
+    assert "no coincide con el plan" in _textos(_panel(0, 2, 1))
 
 
 def test_las_secciones_hablan_de_faltan_sobran_y_excepciones(llamadas):
@@ -336,10 +360,16 @@ def test_crear_dictados_agrega_y_nunca_borra(session, ciclo_con_un_faltante_y_un
     assert _materias_con_dictado(session, ciclo.id) == ["NUEVA", "VIEJA"]
 
 
-def test_aplicar_todo_agrega_y_borra_huerfanos(session, ciclo_con_un_faltante_y_un_huerfano):
+def test_el_diagnostico_solo_mira_no_cambia_nada(session, ciclo_con_un_faltante_y_un_huerfano):
+    """`sync_dictados_para_ciclo` ya no aplica nada: la UI crea y borra con
+    `create_dictados_for_ciclo` y `borrar_dictado_de_ciclo`."""
+    import inspect
     ciclo = ciclo_con_un_faltante_y_un_huerfano
-    sync_dictados_para_ciclo(session, ciclo.id, apply=True)
-    assert _materias_con_dictado(session, ciclo.id) == ["NUEVA"]
+    assert "apply" not in inspect.signature(sync_dictados_para_ciclo).parameters
+    sync = sync_dictados_para_ciclo(session, ciclo.id)
+    assert [i["materia_codigo"] for i in sync.to_create] == ["NUEVA"]
+    assert [i["materia_codigo"] for i in sync.to_delete] == ["VIEJA"]
+    assert _materias_con_dictado(session, ciclo.id) == ["VIEJA"]
 
 
 # ---------------------------------------------------------------------------

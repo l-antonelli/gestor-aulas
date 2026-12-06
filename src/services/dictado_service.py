@@ -73,18 +73,25 @@ class DriftSummary:
     def is_clean(self) -> bool:
         return self.n_total == 0
 
+    @property
+    def coincide_con_plan(self) -> bool:
+        """True si no faltan ni sobran dictados. Las excepciones 🔶
+        (`rule_says_skip_but_exists`) son decisiones deliberadas: se muestran
+        pero no cuentan como discrepancia."""
+        return not self.to_create and not self.to_delete
+
 
 @dataclass
 class SyncResult:
     """Resultado de `sync_dictados_para_ciclo`.
 
-    Contiene el mismo diff que `DriftSummary` mas metadata de la
-    operacion. Si `apply=False`, `applied=False` y nada se persistio.
+    Contiene el mismo diff que `DriftSummary`. Es sólo lectura: crear y
+    borrar dictados lo hacen `create_dictados_for_ciclo` y
+    `borrar_dictado_de_ciclo`.
     """
     to_create: list[dict] = field(default_factory=list)
     to_delete: list[dict] = field(default_factory=list)
     rule_says_skip_but_exists: list[dict] = field(default_factory=list)
-    applied: bool = False
 
     @property
     def n_changes(self) -> int:
@@ -472,23 +479,18 @@ def _build_dictado_item(
 def sync_dictados_para_ciclo(
     session: Session,
     ciclo_id: str,
-    apply: bool = False,
 ) -> SyncResult:
-    """Sincroniza el set de dictados del ciclo con el plan + reglas
-    vigentes. Semantica nueva: los dictados existen (se dictan) o no
-    existen (no se dictan).
+    """Compara el set de dictados del ciclo con el plan + reglas
+    vigentes (sólo lectura). Semantica nueva: los dictados existen (se
+    dictan) o no existen (no se dictan).
 
     Diff que computa:
     - `to_create`: materias del plan sin dictado en el ciclo y cuya
-      regla de recursado dice que deberian existir. `apply=True` los
-      crea.
+      regla de recursado dice que deberian existir.
     - `to_delete`: dictados huerfanos (su materia ya NO esta en ningun
-      plan del ciclo). `apply=True` los borra.
+      plan del ciclo).
     - `rule_says_skip_but_exists`: dictados existentes cuya regla dice
-      que NO deberian existir (override implicito del usuario). NUNCA
-      se borran automaticamente; siempre se listan para revisar.
-
-    Si ``apply=False`` solo devuelve el diff (preview).
+      que NO deberian existir (excepcion 🔶 deliberada del usuario).
     """
     result = SyncResult()
 
@@ -551,38 +553,6 @@ def sync_dictados_para_ciclo(
                 session, d, materia, plan_version_ids, ciclo,
                 "keep_but_rule_says_skip",
             ))
-
-    if apply:
-        # Crear los faltantes.
-        for item in result.to_create:
-            create_dictado_for_materia(
-                session, ciclo_id, item["materia_codigo"],
-            )
-        # Borrar los huerfanos.
-        for item in result.to_delete:
-            d_id = item["dictado_id"]
-            if d_id is None:
-                continue
-            # Borrar el bridge primero (FK).
-            bridges = list(session.exec(
-                select(DictadoCicloDB).where(
-                    DictadoCicloDB.dictado_id == d_id,
-                )
-            ).all())
-            for b in bridges:
-                session.delete(b)
-            # Nullificar clases huerfanas.
-            from src.database.models import ClaseDB
-            for cl in session.exec(
-                select(ClaseDB).where(ClaseDB.dictado_id == d_id)
-            ).all():
-                cl.dictado_id = None
-                session.add(cl)
-            d = session.get(DictadoDB, d_id)
-            if d is not None:
-                session.delete(d)
-        session.commit()
-        result.applied = True
 
     return result
 
@@ -803,12 +773,12 @@ def get_drift_summary(session: Session, ciclo_id: str) -> DriftSummary:
     """Devuelve un diagnostico de divergencias del ciclo vs el plan +
     reglas vigentes.
 
-    Wrapper thin sobre `sync_dictados_para_ciclo(apply=False)`: la
+    Wrapper thin sobre `sync_dictados_para_ciclo`: la
     logica esta ahi. Este helper solo re-empaqueta al shape DriftSummary
     para consumo por la UI.
     """
     summary = DriftSummary()
-    sync = sync_dictados_para_ciclo(session, ciclo_id, apply=False)
+    sync = sync_dictados_para_ciclo(session, ciclo_id)
     summary.to_create = list(sync.to_create)
     summary.to_delete = list(sync.to_delete)
     summary.rule_says_skip_but_exists = list(sync.rule_says_skip_but_exists)

@@ -51,3 +51,20 @@ def test_la_excepcion_de_recursado_explica_que_recursado_dice_que_no():
 ])
 def test_estado_resumen(tiene, rec, mod, esperado):
     assert estado_resumen(tiene, exc_recursado=rec, exc_modalidad=mod) == esperado
+
+
+# --- D-050 (C9): singular/plural y cuándo hay discrepancia --------------------
+
+@pytest.mark.parametrize("n,esperado", [(0, "🔶 0 excepciones"), (1, "🔶 1 excepción"), (3, "🔶 3 excepciones")])
+def test_etiqueta_excepciones_concuerda_en_numero(n, esperado):
+    from src.ui.dictado_etiquetas import etiqueta_excepciones
+    assert etiqueta_excepciones(n) == esperado
+
+
+def test_una_excepcion_sola_no_es_discrepancia_del_plan():
+    from src.services.dictado_service import DriftSummary
+    exc = DriftSummary(rule_says_skip_but_exists=[{}])
+    assert exc.coincide_con_plan and not exc.is_clean
+    assert not DriftSummary(to_create=[{}]).coincide_con_plan
+    assert not DriftSummary(to_delete=[{}], rule_says_skip_but_exists=[{}]).coincide_con_plan
+    assert DriftSummary().coincide_con_plan and DriftSummary().is_clean

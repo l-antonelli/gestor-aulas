@@ -33,6 +33,7 @@ from src.ui.dictado_etiquetas import (
     estado_resumen,
     excepcion_modalidad,
     EXCEPCION_RECURSADO,
+    etiqueta_excepciones,
     rec_label,
     rec_valor,
     virt_label,
@@ -416,8 +417,13 @@ with tab_dictados:
                     ),
                 )
             with _bcol2:
-                if _drift.is_clean:
-                    st.success("✅ El ciclo coincide con el plan.")
+                _n_exc = len(_drift.rule_says_skip_but_exists)
+                if _drift.coincide_con_plan:
+                    # Las excepciones 🔶 son deliberadas: no son un error.
+                    st.success(
+                        "✅ El ciclo coincide con el plan"
+                        + (f" · {etiqueta_excepciones(_n_exc)}" if _n_exc else "")
+                    )
                 else:
                     _drift_parts = []
                     if _drift.to_create:
@@ -428,11 +434,8 @@ with tab_dictados:
                         _drift_parts.append(
                             f"🗑️ sobran {len(_drift.to_delete)}"
                         )
-                    if _drift.rule_says_skip_but_exists:
-                        _drift_parts.append(
-                            f"🔶 {len(_drift.rule_says_skip_but_exists)} "
-                            "excepciones"
-                        )
+                    if _n_exc:
+                        _drift_parts.append(etiqueta_excepciones(_n_exc))
                     st.warning(
                         "⚠️ El ciclo no coincide con el plan: "
                         + " · ".join(_drift_parts)
@@ -480,7 +483,6 @@ with tab_dictados:
                             "Recursado dice que no"
                         )
                     st.success(f"Dictados: {', '.join(msg_parts)}")
-                    st.session_state["dict_resync_pending"] = True
                     st.rerun()
 
             st.divider()
@@ -607,9 +609,7 @@ with tab_dictados:
             # (src/ui/estado_widget.py) se lo asigna: la base siempre gana,
             # salvo un cambio pendiente de la persona (selector tocado y sin
             # aplicar). Tiene que correr ANTES de crear los selectores y de
-            # calcular los pendientes. Reemplaza al viejo flag
-            # `dict_resync_pending`.
-            st.session_state.pop("dict_resync_pending", None)
+            # calcular los pendientes.
             _ciclos_base: dict = st.session_state.setdefault("_ciclos_base", {})
             _dictado_id_to_db = {d.id: d for d in dictados}
             _materia_to_db = {m.codigo: m for m in mats}
@@ -1316,7 +1316,6 @@ with tab_dictados:
                                             borrar_dictado_de_ciclo(
                                                 _bs, sel_ciclo_dict, d.id,
                                             )
-                                        st.session_state["dict_resync_pending"] = True
                                         st.toast(f"🗑️ Dictado borrado: {mat.codigo}")
                                         st.rerun()
                             else:
@@ -1373,7 +1372,6 @@ with tab_dictados:
                                                 _cs, sel_ciclo_dict, mat.codigo,
                                             )
                                     if _created is not None:
-                                        st.session_state["dict_resync_pending"] = True
                                         st.toast(
                                             f"✅ Dictado creado: {mat.codigo}"
                                             if _corresponde else

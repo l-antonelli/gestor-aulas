@@ -28,6 +28,7 @@ from __future__ import annotations
 import streamlit as st
 
 from src.database.connection import get_session
+from src.ui.dictado_etiquetas import etiqueta_excepciones
 from src.services.change_log_service import change_context
 from src.services.dictado_service import (
     borrar_dictado_de_ciclo,
@@ -69,9 +70,7 @@ def _materias(n: int) -> str:
     return "1 materia" if n == 1 else f"{n} materias"
 
 
-def _borrar_huerfanos(
-    ciclo_id: str, items: list[dict], on_change_key: str,
-) -> None:
+def _borrar_huerfanos(ciclo_id: str, items: list[dict]) -> None:
     """Borra los dictados huerfanos (sólo borra; no crea nada)."""
     n = 0
     with next(get_session()) as _s:
@@ -87,7 +86,6 @@ def _borrar_huerfanos(
                     _s, ciclo_id, it["dictado_id"],
                 ):
                     n += 1
-    st.session_state[on_change_key] = True
     st.toast(f"🗑️ {n} dictado(s) borrado(s).")
     st.rerun()
 
@@ -95,17 +93,12 @@ def _borrar_huerfanos(
 def render_panel_divergencias(
     ciclo_id: str,
     drift,
-    *,
-    on_change_key: str = "dict_resync_pending",
 ) -> None:
     """Renderiza el panel de lo que no coincide entre el ciclo y el plan.
 
     Args:
         ciclo_id: ciclo a revisar.
         drift: `DriftSummary` computado previamente (evita re-consultar).
-        on_change_key: session_state key que se setea a True cuando el
-            usuario aplica cualquier cambio (para que la pagina llamante
-            re-sincronice sus caches).
     """
     if drift.is_clean:
         st.success(
@@ -118,10 +111,17 @@ def render_panel_divergencias(
     n_delete = len(drift.to_delete)
     n_keep_skip = len(drift.rule_says_skip_but_exists)
 
-    st.markdown(
-        f"### ⚠️ El ciclo no coincide con el plan: faltan {n_create} "
-        f"dictados · sobran {n_delete} · 🔶 {n_keep_skip} excepciones"
-    )
+    if drift.coincide_con_plan:
+        # Sólo hay excepciones 🔶: son deliberadas, no un error.
+        st.markdown(
+            "### ✅ El ciclo coincide con el plan · "
+            f"{etiqueta_excepciones(n_keep_skip)} (deliberadas)"
+        )
+    else:
+        st.markdown(
+            f"### ⚠️ El ciclo no coincide con el plan: faltan {n_create} "
+            f"dictados · sobran {n_delete} · {etiqueta_excepciones(n_keep_skip)}"
+        )
 
     # ----- Boton masivo: sólo borra los huerfanos -----
     _confirm_key = f"dict_confirming_apply_all_{ciclo_id}"
@@ -141,7 +141,7 @@ def render_panel_divergencias(
                     key=f"btn_borrar_huerfanos_confirm_{ciclo_id}",
                 ):
                     st.session_state[_confirm_key] = False
-                    _borrar_huerfanos(ciclo_id, drift.to_delete, on_change_key)
+                    _borrar_huerfanos(ciclo_id, drift.to_delete)
             with _k2:
                 if st.button(
                     "↩️ Cancelar",
@@ -189,12 +189,12 @@ def render_panel_divergencias(
                     "botón masivo."
                 )
             _render_bulk_promover(
-                ciclo_id, _omitibles, on_change_key,
+                ciclo_id, _omitibles,
                 accion="omitir-en-regla",
                 confirm_prefix=f"omitir_{ciclo_id}",
             )
             for it in drift.to_create:
-                _render_row_to_create(ciclo_id, it, on_change_key)
+                _render_row_to_create(ciclo_id, it)
 
     # ----- Seccion to_delete -----
     if n_delete > 0:
@@ -208,7 +208,7 @@ def render_panel_divergencias(
                 "de plan)."
             )
             for it in drift.to_delete:
-                _render_row_to_delete(ciclo_id, it, on_change_key)
+                _render_row_to_delete(ciclo_id, it)
 
     # ----- Seccion rule_says_skip_but_exists -----
     if n_keep_skip > 0:
@@ -224,18 +224,17 @@ def render_panel_divergencias(
                 "deje de ser una excepción."
             )
             _render_bulk_promover(
-                ciclo_id, drift.rule_says_skip_but_exists, on_change_key,
+                ciclo_id, drift.rule_says_skip_but_exists,
                 accion="crear-en-regla",
                 confirm_prefix=f"promover_{ciclo_id}",
             )
             for it in drift.rule_says_skip_but_exists:
-                _render_row_keep_skip(ciclo_id, it, on_change_key)
+                _render_row_keep_skip(ciclo_id, it)
 
 
 def _render_bulk_promover(
     ciclo_id: str,
     items: list[dict],
-    on_change_key: str,
     *,
     accion: str,  # "crear-en-regla" | "omitir-en-regla"
     confirm_prefix: str,
@@ -300,7 +299,6 @@ def _render_bulk_promover(
                             accion=accion,
                         ):
                             n_aplicados += 1
-            st.session_state[on_change_key] = True
             st.session_state[confirm_key] = False
             st.toast(
                 f"✅ Recursado de la materia = {valor} en "
@@ -318,7 +316,7 @@ def _render_bulk_promover(
 
 
 def _render_row_to_create(
-    ciclo_id: str, item: dict, on_change_key: str,
+    ciclo_id: str, item: dict,
 ) -> None:
     """Fila to_create con acciones [Crear] / [Omitir en regla]."""
     c_info, c_ubic, c_a1, c_a2 = st.columns([3.2, 1.0, 1.4, 2.4])
@@ -350,7 +348,6 @@ def _render_row_to_create(
                     create_dictado_for_materia(
                         _s, ciclo_id, item["materia_codigo"],
                     )
-            st.session_state[on_change_key] = True
             st.toast(f"✅ Dictado creado: {item['materia_codigo']}")
             st.rerun()
     with c_a2:
@@ -382,7 +379,6 @@ def _render_row_to_create(
                         _s, item["materia_codigo"], ciclo_id,
                         accion="omitir-en-regla",
                     )
-            st.session_state[on_change_key] = True
             st.toast(
                 f"{item['materia_codigo']}: Recursado de la materia = No "
                 "(todos los ciclos). Este ciclo no cambia."
@@ -391,7 +387,7 @@ def _render_row_to_create(
 
 
 def _render_row_to_delete(
-    ciclo_id: str, item: dict, on_change_key: str,
+    ciclo_id: str, item: dict,
 ) -> None:
     """Fila to_delete con accion [Borrar]."""
     c_info, c_a = st.columns([6, 1.4])
@@ -420,13 +416,12 @@ def _render_row_to_delete(
                     ),
                 ):
                     borrar_dictado_de_ciclo(_s, ciclo_id, item["dictado_id"])
-            st.session_state[on_change_key] = True
             st.toast(f"🗑️ Dictado borrado: {item['dictado_codigo']}")
             st.rerun()
 
 
 def _render_row_keep_skip(
-    ciclo_id: str, item: dict, on_change_key: str,
+    ciclo_id: str, item: dict,
 ) -> None:
     """Fila rule_says_skip_but_exists con acciones [Borrar] / [Promover]."""
     c_info, c_ubic, c_a1, c_a2 = st.columns([3.2, 1.0, 1.4, 2.4])
@@ -459,7 +454,6 @@ def _render_row_keep_skip(
                     ),
                 ):
                     borrar_dictado_de_ciclo(_s, ciclo_id, item["dictado_id"])
-            st.session_state[on_change_key] = True
             st.toast(f"🗑️ Dictado borrado: {item['dictado_codigo']}")
             st.rerun()
     with c_a2:
@@ -486,7 +480,6 @@ def _render_row_keep_skip(
                         _s, item["materia_codigo"], ciclo_id,
                         accion="crear-en-regla",
                     )
-            st.session_state[on_change_key] = True
             st.toast(
                 f"{item['materia_codigo']}: Recursado de la materia = Sí "
                 "(todos los ciclos). Este ciclo no cambia."

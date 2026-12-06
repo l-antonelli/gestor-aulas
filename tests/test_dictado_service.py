@@ -784,19 +784,11 @@ class TestSyncDictadosParaCiclo:
         aparece en to_create."""
         ciclo, mat, _ = self._setup_ciclo_con_plan(session)
         # NO llamamos create_dictados_for_ciclo → dictado ausente.
-        sync = sync_dictados_para_ciclo(session, ciclo.id, apply=False)
+        sync = sync_dictados_para_ciclo(session, ciclo.id)
         assert len(sync.to_create) == 1
         assert sync.to_create[0]["materia_codigo"] == "SC01"
-        assert sync.applied is False
-        # No se creo nada (apply=False).
+        # Es sólo lectura: no se creo nada.
         assert len(get_dictados_for_ciclo(session, ciclo.id)) == 0
-
-    def test_apply_crea_faltantes(self, session):
-        """apply=True crea los dictados de to_create."""
-        ciclo, mat, _ = self._setup_ciclo_con_plan(session)
-        sync = sync_dictados_para_ciclo(session, ciclo.id, apply=True)
-        assert sync.applied is True
-        assert len(get_dictados_for_ciclo(session, ciclo.id)) == 1
 
     def test_to_delete_dictado_huerfano(self, session):
         """Dictado existe pero la materia no esta en ningun plan del
@@ -814,28 +806,13 @@ class TestSyncDictadosParaCiclo:
         session.delete(pe)
         session.commit()
 
-        sync = sync_dictados_para_ciclo(session, ciclo.id, apply=False)
+        sync = sync_dictados_para_ciclo(session, ciclo.id)
         assert len(sync.to_delete) == 1
         assert sync.to_delete[0]["materia_codigo"] == "SC01"
 
-    def test_apply_borra_huerfanos(self, session):
-        """apply=True borra los dictados de to_delete."""
-        ciclo, _, _ = self._setup_ciclo_con_plan(session)
-        create_dictados_for_ciclo(session, ciclo.id)
-        pe = session.exec(
-            select(PlanEstudioDB).where(
-                PlanEstudioDB.materia_codigo == "SC01",
-            )
-        ).first()
-        session.delete(pe)
-        session.commit()
-
-        sync_dictados_para_ciclo(session, ciclo.id, apply=True)
-        assert len(get_dictados_for_ciclo(session, ciclo.id)) == 0
-
     def test_rule_says_skip_but_exists_no_se_borra(self, session):
         """Dictado existe pero la regla dice skippear → aparece en
-        rule_says_skip_but_exists y NO se borra en apply."""
+        rule_says_skip_but_exists y NO se borra."""
         # Ciclo 1C con materia de 2C (cuatri opuesto) y carrera que no
         # dicta recursado. La regla dice skippear pero el dictado existe.
         ciclo, mat, carrera = self._setup_ciclo_con_plan(
@@ -848,8 +825,8 @@ class TestSyncDictadosParaCiclo:
         create_dictado_for_materia(session, ciclo.id, mat.codigo)
         assert len(get_dictados_for_ciclo(session, ciclo.id)) == 1
 
-        sync = sync_dictados_para_ciclo(session, ciclo.id, apply=True)
-        # No lo borro (no aparece en to_delete).
+        sync = sync_dictados_para_ciclo(session, ciclo.id)
+        # No es huérfano (no aparece en to_delete).
         assert len(sync.to_delete) == 0
         assert len(sync.rule_says_skip_but_exists) == 1
         # El dictado sigue existiendo.
