@@ -45,7 +45,7 @@ Name: "desktopicon"; Description: "Crear un acceso directo en el &Escritorio"; G
 ; Mismo contenido que el ZIP, sin lo que no sirve en Windows ni lo que
 ; reemplaza el lanzador de este instalador. `.git` es un archivo (no un
 ; directorio) si el staging se armó desde un worktree.
-Source: "{#StageDir}\*"; DestDir: "{app}"; Excludes: "\bin\uv-macos-*,\start.command,\start.bat,\LEEME.txt,\installer,\.git"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#StageDir}\*"; DestDir: "{app}"; Excludes: "\bin\uv-macos-*,\start.command,\start.bat,\LEEME.txt,\installer,\data\backups,\.git"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; El lanzador usa %~dp0 como raíz de la app: tiene que quedar en {app}.
 Source: "..\installer\lanzador.bat"; DestDir: "{app}"; Flags: ignoreversion
 

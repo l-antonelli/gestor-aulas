@@ -136,6 +136,7 @@ rsync -a \
     --exclude='data/database.db.backup-*' \
     --exclude='data/database_backup_*' \
     --exclude='data/*.bak*' \
+    --exclude='data/backups/' \
     --exclude='.remember/' \
     "$REPO_ROOT/" "$STAGE/"
 
