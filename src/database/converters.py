@@ -71,10 +71,13 @@ def to_db(domain: DomainModel) -> DBModel:
             codigo_guarani=domain.codigo_guarani,
             cupo=domain.cupo,
             horas_semanales=domain.horas_semanales,
+            horas_teoria=domain.horas_teoria,
+            horas_laboratorio=domain.horas_laboratorio,
             periodo=domain.periodo,
             active=domain.active,
             virtual=domain.virtual,
             optativa=domain.optativa,
+            dicta_recursado=domain.dicta_recursado,
         )
 
     if isinstance(domain, Comision):
@@ -152,10 +155,13 @@ def to_domain(db: DBModel) -> DomainModel:
             codigo_guarani=db.codigo_guarani,
             cupo=db.cupo,
             horas_semanales=db.horas_semanales,
+            horas_teoria=db.horas_teoria,
+            horas_laboratorio=db.horas_laboratorio,
             periodo=db.periodo,
             active=db.active,
             virtual=db.virtual,
             optativa=db.optativa,
+            dicta_recursado=db.dicta_recursado,
         )
 
     if isinstance(db, ComisionDB):
