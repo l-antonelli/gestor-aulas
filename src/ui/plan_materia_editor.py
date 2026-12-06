@@ -1350,11 +1350,13 @@ def _render_comision_row(
             )
         with col_peso:
             _peso_key = f"{key_ns}_com_coef_{com.id}"
+            # Sin ``value=``: el valor sale de ``session_state`` (lo fija
+            # ``_valor_sincronizado`` antes de crear el campo).
+            _valor_sincronizado(
+                st.session_state, _peso_key, float(com.coef_asignacion),
+            )
             new_peso = st.number_input(
                 "Peso",
-                value=_valor_sincronizado(
-                    st.session_state, _peso_key, float(com.coef_asignacion),
-                ),
                 min_value=0.0, max_value=1.0,
                 step=0.05, format="%.2f",
                 key=_peso_key,

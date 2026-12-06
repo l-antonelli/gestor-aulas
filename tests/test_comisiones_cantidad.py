@@ -249,3 +249,74 @@ class TestReasignarRepartePorLosNumerosQueExisten:
         es = [_entry("a"), _entry("b", "Martes")]
         out = _reassign_round_robin(es, 2)
         assert set(out.values()) == {1, 2}
+
+
+# --------------------------------------------------------------------------
+# C5 (revisión final de #10): el campo "Comisiones" no promete lo que no hace
+# --------------------------------------------------------------------------
+
+class TestCampoComisionesNoBajaDeLasExistentes:
+    def test_el_minimo_es_la_cantidad_que_existe(self, session, monkeypatch):
+        from src.ui import schedule_materia_editor as sme
+        _cronograma(session, [1, 2, 3])
+        monkeypatch.setattr(sme, "get_session", lambda: iter([session]))
+        assert sme._minimo_comisiones(SCHED, MAT) == 3
+
+    def test_sin_comisiones_el_minimo_es_uno(self, session, monkeypatch):
+        from src.ui import schedule_materia_editor as sme
+        monkeypatch.setattr(sme, "get_session", lambda: iter([session]))
+        assert sme._minimo_comisiones(SCHED, MAT) == 1
+
+    def test_lo_que_muestra_el_campo_nunca_es_menor_al_minimo(self):
+        from src.ui.schedule_materia_editor import _ncom_a_mostrar
+        st: dict = {}
+        assert _ncom_a_mostrar(st, "k", 2, minimo=3) == 3
+        assert st["k"] == 3
+
+    def test_si_el_usuario_habia_puesto_menos_se_sube_al_minimo(self):
+        from src.ui.schedule_materia_editor import _ncom_a_mostrar
+        st: dict = {}
+        _ncom_a_mostrar(st, "k", 3, minimo=3)
+        st["k"] = 2                               # estado viejo, por debajo del mínimo
+        assert _ncom_a_mostrar(st, "k", 3, minimo=3) == 3
+
+    def test_por_encima_del_minimo_se_respeta_lo_que_puso_el_usuario(self):
+        from src.ui.schedule_materia_editor import _ncom_a_mostrar
+        st: dict = {}
+        _ncom_a_mostrar(st, "k", 2, minimo=2)
+        st["k"] = 5
+        assert _ncom_a_mostrar(st, "k", 2, minimo=2) == 5
+
+    def test_la_ayuda_explica_como_cerrar_una_comision(self):
+        from src.ui.schedule_materia_editor import AYUDA_CANTIDAD_COMISIONES
+        assert "cerrar" in AYUDA_CANTIDAD_COMISIONES.lower()
+        assert "Eliminar comisión" in AYUDA_CANTIDAD_COMISIONES
+
+
+# --------------------------------------------------------------------------
+# P1: un campo con key no recibe value= (avisa "default value but also set
+# via the Session State API")
+# --------------------------------------------------------------------------
+
+class TestCamposConKeyNoLlevanValue:
+    @staticmethod
+    def _number_inputs_con_key_y_value(ruta, etiqueta):
+        import ast
+        from pathlib import Path
+        tree = ast.parse(Path(ruta).read_text(encoding="utf-8"))
+        malos = []
+        for n in ast.walk(tree):
+            if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                    and n.func.attr == "number_input"):
+                kws = {k.arg for k in n.keywords}
+                primero = n.args[0].value if n.args and isinstance(
+                    n.args[0], ast.Constant) else None
+                if primero == etiqueta and "key" in kws and "value" in kws:
+                    malos.append(n.lineno)
+        return malos
+
+    def test_campo_comisiones_del_editor_de_cronograma(self):
+        assert self._number_inputs_con_key_y_value("src/ui/schedule_materia_editor.py", "n_com") == []
+
+    def test_campo_peso_del_editor_de_plan(self):
+        assert self._number_inputs_con_key_y_value("src/ui/plan_materia_editor.py", "Peso") == []
