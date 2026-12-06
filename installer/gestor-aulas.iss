@@ -85,7 +85,7 @@ begin
     DatosDir := ExpandConstant('{localappdata}\GestorAulas');
     if DirExists(DatosDir) and not UninstallSilent then
     begin
-      if MsgBox('¿Querés borrar también la base de datos con tus cursadas, aulas y horarios?' + #13#10 + #13#10 +
+      if MsgBox('¿Querés borrar también la base de datos y sus copias de seguridad, con tus cursadas, aulas y horarios?' + #13#10 + #13#10 +
                 'Si elegís "No", los datos quedan guardados en:' + #13#10 + DatosDir + #13#10 +
                 'y se vuelven a usar si instalás la aplicación de nuevo.',
                 mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
