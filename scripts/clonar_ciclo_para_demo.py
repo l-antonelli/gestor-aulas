@@ -310,7 +310,6 @@ def clonar_ciclo(
             lambda_under=run.lambda_under,
             tol_over=run.tol_over,
             tol_under=run.tol_under,
-            activar_alpha=run.activar_alpha,
             respetar_ediciones_manuales=run.respetar_ediciones_manuales,
             timeout_seconds=run.timeout_seconds,
             status=run.status,

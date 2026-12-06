@@ -72,3 +72,29 @@ def test_la_solucion_y_las_entradas_ya_no_traen_campos_de_alfa():
     for campo in ("total_esp", "dictado_de_comision", "coef_actual"):
         assert campo not in svc.LPInputs.__dataclass_fields__
     assert not hasattr(svc, "aplicar_alpha_propuesto")
+
+
+# --------------------------------------------------------------------------
+# 5c: modelo y scripts. D-040: la columna lp_runs.activar_alpha queda como
+# columna heredada (en las bases existentes es NOT NULL sin valor por defecto):
+# siempre False, sin que nadie más la lea ni la escriba.
+# --------------------------------------------------------------------------
+
+def test_los_scripts_no_mencionan_la_redistribucion_de_pesos():
+    texto = (RAIZ / "scripts/clonar_ciclo_para_demo.py").read_text(encoding="utf-8")
+    assert [p for p in PROHIBIDAS if p in texto] == []
+
+
+def test_el_modelo_sólo_conserva_la_columna_heredada():
+    texto = (RAIZ / "src/database/models.py").read_text(encoding="utf-8")
+    assert texto.count("activar_alpha") == 1          # sólo el campo heredado
+    for p in ("Redistribuir pesos", "alpha_propuest", "alpha_resuelto", "alpha["):
+        assert p not in texto
+    linea = next(l for l in texto.splitlines() if "activar_alpha" in l)
+    assert "heredada" in linea.lower()
+
+
+def test_la_columna_heredada_vale_false_por_defecto():
+    from src.database.models import LPRunDB
+
+    assert LPRunDB.model_fields["activar_alpha"].default is False
