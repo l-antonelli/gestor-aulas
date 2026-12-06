@@ -222,6 +222,76 @@ class TestMigracionesDeUnaVez:
             assert s.exec(select(SedeDB)).all() == []
 
 
+class TestCargaInicialDeMaterias:
+    """`init_db()` sobre una base nueva y vacía deja registrada la migración de
+    `horas_teoria` (no hay materias que migrar). Las materias que se cargan
+    después con `scripts/load_initial_data.py --reset` tienen que nacer con la
+    teoría completa: ya no hay una migración que lo haga en cada arranque."""
+
+    @staticmethod
+    def _excel(tmp_path, monkeypatch):
+        import pandas as pd
+
+        import scripts.load_initial_data as carga
+
+        ruta = tmp_path / "maestro.xlsx"
+        pd.DataFrame([
+            {"codigo_plan": "A1", "nombre": "Con horas", "horas": 4,
+             "codigo_guarani": "-", "periodo": "cuatrimestral", "electiva": False},
+            {"codigo_plan": "A2", "nombre": "Sin horas", "horas": "-",
+             "codigo_guarani": "-", "periodo": "anual", "electiva": False},
+        ]).to_excel(ruta, index=False)
+        monkeypatch.setattr(carga, "MAESTRO_MATERIAS", ruta)
+        return carga
+
+    def test_las_materias_cargadas_por_el_script_nacen_con_la_teoria_completa(
+        self, motor, tmp_path, monkeypatch
+    ):
+        carga = self._excel(tmp_path, monkeypatch)
+        _reiniciar_la_app(1)  # base nueva y vacía
+
+        with Session(motor) as s:
+            carga.load_materias(s)
+        with Session(motor) as s:
+            con, sin = s.get(MateriaDB, "A1"), s.get(MateriaDB, "A2")
+            assert (con.horas_semanales, con.horas_teoria, con.horas_laboratorio) == (4, 4, 0)
+            assert (sin.horas_semanales, sin.horas_teoria, sin.horas_laboratorio) == (None, None, None)
+
+    def test_y_los_reinicios_siguientes_no_cambian_nada(self, motor, tmp_path, monkeypatch):
+        carga = self._excel(tmp_path, monkeypatch)
+        _reiniciar_la_app(1)
+        with Session(motor) as s:
+            carga.load_materias(s)
+
+        def horas():
+            with Session(motor) as s:
+                return [(m.codigo, m.horas_semanales, m.horas_teoria, m.horas_laboratorio)
+                        for m in s.exec(select(MateriaDB).order_by(MateriaDB.codigo))]
+
+        antes = horas()
+        _reiniciar_la_app(2)  # (asigna el grupo "Sin clasificar": eso no son horas)
+
+        assert horas() == antes == [("A1", 4, 4, 0), ("A2", None, None, None)]
+
+    def test_una_materia_creada_a_mano_en_una_base_nueva_no_se_pisa_al_reiniciar(self, motor):
+        """El usuario arranca la app vacía y carga una materia con teoría
+        vacía y laboratorio: reiniciar no tiene que volver a llenarla."""
+        _reiniciar_la_app(1)
+        with Session(motor) as s:
+            sin_clasificar = s.exec(
+                select(GrupoMateriaDB).where(GrupoMateriaDB.es_sin_clasificar == True)  # noqa: E712
+            ).one()
+            s.add(MateriaDB(codigo="N1", nombre="A mano", horas_semanales=9,
+                            horas_teoria=None, horas_laboratorio=6, grupo_id=sin_clasificar.id))
+            s.commit()
+
+        _reiniciar_la_app(2)
+
+        with Session(motor) as s:
+            m = s.get(MateriaDB, "N1")
+            assert (m.horas_teoria, m.horas_laboratorio) == (None, 6)
+
+
 class TestVirtualDelDictadoSeConserva:
     """D-033 (b): "Conservar lo elegido"."""
 

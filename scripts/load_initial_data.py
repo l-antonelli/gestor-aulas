@@ -159,6 +159,10 @@ def load_materias(session: Session) -> dict:
             codigo_guarani=codigo_guarani,
             cupo=None,
             horas_semanales=horas,
+            # Sin migración que lo complete en cada arranque: nace con la
+            # teoría igual a las horas semanales y sin laboratorio.
+            horas_teoria=horas,
+            horas_laboratorio=0 if horas is not None else None,
             periodo=periodo,
             optativa=optativa,
         )
