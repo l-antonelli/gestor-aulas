@@ -17,9 +17,9 @@ from src.database.models import (
     CicloDB, ComisionDB, HorarioDB, MateriaDB, PlanificacionCursadaDB,
     ScheduleDB,
 )
+from tests.helpers_comision_plan import crear_comision_de_plan
 from src.services.comision_service import (
     agregar_comision_a_plan,
-    create_comision_for_plan,
     create_comision_for_schedule,
     delete_comision,
 )
@@ -49,7 +49,7 @@ def session_fixture():
 def _plan_con(session, coefs: list[float]) -> list[ComisionDB]:
     out = []
     for i, c in enumerate(coefs, start=1):
-        out.append(create_comision_for_plan(
+        out.append(crear_comision_de_plan(
             session, PLAN, MAT, numero=i, nombre=f"Comision {i}",
             coef_asignacion=c,
         ))
@@ -94,8 +94,8 @@ class TestAgregarComisionAPlan:
         assert _coefs(session) == pytest.approx([1 / 3] * 3)
 
     def test_numero_es_el_mayor_mas_uno_aunque_haya_hueco(self, session):
-        create_comision_for_plan(session, PLAN, MAT, numero=1, coef_asignacion=0.5)
-        create_comision_for_plan(session, PLAN, MAT, numero=3, coef_asignacion=0.5)
+        crear_comision_de_plan(session, PLAN, MAT, numero=1, coef_asignacion=0.5)
+        crear_comision_de_plan(session, PLAN, MAT, numero=3, coef_asignacion=0.5)
         nueva = agregar_comision_a_plan(session, PLAN, MAT)
         assert nueva.numero == 4
         assert nueva.nombre == "Comision 4"
@@ -109,7 +109,7 @@ class TestAgregarComisionAPlan:
     def test_no_toca_pesos_de_otras_materias(self, session):
         session.add(MateriaDB(codigo="FIS101", nombre="Física I", horas_semanales=4, cupo=30))
         session.commit()
-        otra = create_comision_for_plan(
+        otra = crear_comision_de_plan(
             session, PLAN, "FIS101", numero=1, coef_asignacion=1.0,
         )
         _plan_con(session, [0.5, 0.5])
@@ -224,3 +224,28 @@ class TestCampoPesoSeSincronizaConLaBase:
         _valor_sincronizado(st, "k", 0.5)
         st["k"] = 0.8
         assert _valor_sincronizado(st, "k", 0.8) == 0.8
+
+
+# --------------------------------------------------------------------------
+# C7 (revisión final de #10): código muerto
+# --------------------------------------------------------------------------
+
+class TestSinCodigoMuerto:
+    def test_create_comision_for_plan_ya_no_existe(self):
+        from src.services import comision_service
+        assert not hasattr(comision_service, "create_comision_for_plan")
+
+    def test_get_or_create_ya_no_tiene_rama_de_plan(self):
+        import inspect
+        from src.services.comision_service import get_or_create_comision_by_numero
+        assert "plan_cursada_id" not in inspect.signature(
+            get_or_create_comision_by_numero).parameters
+
+    def test_asignacion_resultado_ui_no_importa_comisiondb_sin_usarlo(self):
+        from pathlib import Path
+        import ast
+        src = Path("src/ui/asignacion_resultado_ui.py").read_text(encoding="utf-8")
+        tree = ast.parse(src)
+        top = [n for n in tree.body if isinstance(n, ast.ImportFrom)
+               and any(a.name == "ComisionDB" for a in n.names)]
+        assert top == []

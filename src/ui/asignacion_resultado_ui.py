@@ -18,7 +18,6 @@ from sqlmodel import Session, select
 
 from src.database.models import (
     AulaDB,
-    ComisionDB,
     LPRunDB,
     MateriaDB,
     SedeDB,
