@@ -544,3 +544,47 @@ def test_iss_tampoco_instala_data_backups(iss):
     m = re.search(r'Source:\s*"\{#StageDir\}\\\*";.*?Excludes:\s*"([^"]+)"', iss)
     assert m, "falta el [Files] del staging"
     assert r"\data\backups" in m.group(1).split(",")
+
+
+# ---------------------------------------------------------------------------
+# D-054: migraciones y respaldo ANTES de abrir Streamlit; problema conocido documentado
+# ---------------------------------------------------------------------------
+
+INIT_DB = 'run --frozen python -c "from src.database.connection import init_db; init_db()"'
+
+
+def _lineas_lanzador(lanzador):
+    return [l.strip() for l in lanzador.splitlines()]
+
+
+def test_lanzador_migra_la_base_antes_de_abrir_streamlit(lanzador):
+    lineas = _lineas_lanzador(lanzador)
+    idx_init = next((i for i, l in enumerate(lineas) if INIT_DB in l and l.startswith('"%UV_BIN%"')), None)
+    assert idx_init is not None, "falta el init_db() del lanzador"
+    idx_sync = next(i for i, l in enumerate(lineas) if l.startswith('"%UV_BIN%" sync'))
+    idx_url = next(i for i, l in enumerate(lineas) if l.lower().startswith('set "database_url='))
+    idx_app = next(i for i, l in enumerate(lineas) if l.startswith('"%UV_BIN%" run streamlit'))
+    assert idx_url < idx_init, "DATABASE_URL tiene que estar fijado antes de migrar"
+    assert idx_sync < idx_init < idx_app, "migrar después de sync y antes de abrir la app"
+
+
+def test_lanzador_no_abre_la_app_si_la_migracion_falla(lanzador):
+    lineas = _lineas_lanzador(lanzador)
+    idx_init = next(i for i, l in enumerate(lineas) if INIT_DB in l)
+    assert lineas[idx_init + 1].lower() == "if errorlevel 1 goto error_migracion"
+    inicio = lineas.index(":error_migracion")
+    bloque = []
+    for l in lineas[inicio + 1:]:
+        if l.startswith(":"):
+            break
+        bloque.append(l)
+    assert "pause" in bloque, "el error debe quedar a la vista en la consola"
+    assert "exit /b 1" in bloque
+    assert not any("streamlit" in l for l in bloque)
+
+
+def test_readme_documenta_la_carpeta_vacia_al_desinstalar_como_problema_conocido(readme):
+    plano = _plano(readme).lower()
+    assert "problema conocido" in plano
+    assert "carpeta vacía" in plano
+    assert "programs\\gestoraulas" in plano
