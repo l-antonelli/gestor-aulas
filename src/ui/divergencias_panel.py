@@ -109,19 +109,26 @@ def render_panel_divergencias(
 
     n_create = len(drift.to_create)
     n_delete = len(drift.to_delete)
+    n_exc = drift.n_excepciones
     n_keep_skip = len(drift.rule_says_skip_but_exists)
 
     if drift.coincide_con_plan:
         # Sólo hay excepciones 🔶: son deliberadas, no un error.
         st.markdown(
             "### ✅ El ciclo coincide con el plan · "
-            f"{etiqueta_excepciones(n_keep_skip)} "
-            + ("(deliberada)" if n_keep_skip == 1 else "(deliberadas)")
+            f"{etiqueta_excepciones(n_exc)} "
+            + ("(deliberada)" if n_exc == 1 else "(deliberadas)")
         )
     else:
         st.markdown(
             f"### ⚠️ El ciclo no coincide con el plan: faltan {n_create} "
-            f"dictados · sobran {n_delete} · {etiqueta_excepciones(n_keep_skip)}"
+            f"dictado{'' if n_create == 1 else 's'} · sobran {n_delete} · {etiqueta_excepciones(n_exc)}"
+        )
+    if drift.excepciones_modalidad:
+        st.caption(
+            "🔶 Las excepciones de modalidad (el dictado es virtual o "
+            "presencial distinto a su materia) se ven en cada entrada, "
+            "abajo."
         )
 
     # ----- Boton masivo: sólo borra los huerfanos -----

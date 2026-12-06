@@ -63,10 +63,10 @@ def test_etiqueta_excepciones_concuerda_en_numero(n, esperado):
 
 def test_una_excepcion_sola_no_es_discrepancia_del_plan():
     from src.services.dictado_service import DriftSummary
-    exc = DriftSummary(rule_says_skip_but_exists=[{}])
+    exc = DriftSummary(rule_says_skip_but_exists=[{"materia_codigo": "X"}])
     assert exc.coincide_con_plan and not exc.is_clean
     assert not DriftSummary(to_create=[{}]).coincide_con_plan
-    assert not DriftSummary(to_delete=[{}], rule_says_skip_but_exists=[{}]).coincide_con_plan
+    assert not DriftSummary(to_delete=[{}], rule_says_skip_but_exists=[{"materia_codigo": "X"}]).coincide_con_plan
     assert DriftSummary().coincide_con_plan and DriftSummary().is_clean
 
 

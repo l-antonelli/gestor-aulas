@@ -60,14 +60,28 @@ class DriftSummary:
     to_create: list[dict] = field(default_factory=list)
     to_delete: list[dict] = field(default_factory=list)
     rule_says_skip_but_exists: list[dict] = field(default_factory=list)
+    # Códigos de materia cuyo dictado fuerza una modalidad distinta a la de
+    # la materia (la otra clase de excepción 🔶).
+    excepciones_modalidad: list[str] = field(default_factory=list)
+
+    @property
+    def codigos_con_excepcion(self) -> set[str]:
+        """Materias cuyo dictado tiene alguna excepción 🔶 (Recursado o
+        modalidad). Es LA definición de excepción: la usa toda la pantalla."""
+        return (
+            {it["materia_codigo"] for it in self.rule_says_skip_but_exists}
+            | set(self.excepciones_modalidad)
+        )
+
+    @property
+    def n_excepciones(self) -> int:
+        """Cantidad de dictados con alguna excepción 🔶 (uno con las dos
+        clases cuenta una vez)."""
+        return len(self.codigos_con_excepcion)
 
     @property
     def n_total(self) -> int:
-        return (
-            len(self.to_create)
-            + len(self.to_delete)
-            + len(self.rule_says_skip_but_exists)
-        )
+        return len(self.to_create) + len(self.to_delete) + self.n_excepciones
 
     @property
     def is_clean(self) -> bool:
@@ -92,6 +106,7 @@ class SyncResult:
     to_create: list[dict] = field(default_factory=list)
     to_delete: list[dict] = field(default_factory=list)
     rule_says_skip_but_exists: list[dict] = field(default_factory=list)
+    excepciones_modalidad: list[str] = field(default_factory=list)
 
     @property
     def n_changes(self) -> int:
@@ -546,6 +561,8 @@ def sync_dictados_para_ciclo(
                 session, d, materia, plan_version_ids, ciclo, "delete",
             ))
             continue
+        if d.virtual is not None and d.virtual != bool(materia.virtual):
+            result.excepciones_modalidad.append(d.materia_codigo)
         if materia.periodo == "cuatrimestral" and _should_skip_for_recursado(
             session, materia, ciclo, plan_version_ids,
         ):
@@ -782,6 +799,7 @@ def get_drift_summary(session: Session, ciclo_id: str) -> DriftSummary:
     summary.to_create = list(sync.to_create)
     summary.to_delete = list(sync.to_delete)
     summary.rule_says_skip_but_exists = list(sync.rule_says_skip_but_exists)
+    summary.excepciones_modalidad = list(sync.excepciones_modalidad)
     return summary
 
 
