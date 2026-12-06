@@ -484,7 +484,7 @@ def generate_plan_from_preview(
                 cupo=(template.cupo if template else cupo),
                 descripcion=(template.descripcion if template else ""),
                 coef_asignacion=coef_uniforme,
-                # Heredar override de sede del template si corresponde.
+                # Heredar la etiqueta de carrera del template si corresponde.
                 carrera_asignada=(
                     template.carrera_asignada if template else None
                 ),

@@ -79,7 +79,8 @@ class LPConfig:
     # entre dos aulas compatibles con capacidad similar, el LP prefiere
     # la que está en la sede preferida de la materia (regla
     # `sede_preferida_para_horario`: sede del lab compatible primero,
-    # sede de la carrera si no). Los defaults están calibrados así:
+    # sede preferida del grupo de la materia si no). Los defaults están
+    # calibrados así:
     #   λ_over  = 10.0  → sobrecupo domina.
     #   λ_pref  =  5.0  → sede alternativa es más costosa que
     #                     desperdiciar hasta 5 asientos, pero menos que
@@ -171,10 +172,10 @@ class LPInputs:
     # queda vacío y el LP resuelve libre.
     aulas_fijas: dict[str, str] = field(default_factory=dict)
     # Sede preferida por horario (R10, Fase 3). Se resuelve via
-    # `sede_preferida_para_horario` respetando el override de carrera
-    # asignada por comisión. Puede quedar ``None`` para horarios sin
-    # sede preferida (materias comunes sin default para comunes) — el
-    # término blando del objetivo no se aplica a esos.
+    # `sede_preferida_para_horario` a partir del grupo de la materia.
+    # Puede quedar ``None`` para horarios sin sede preferida (materias
+    # sin lab ni restricción de sede) — el término blando del objetivo
+    # no se aplica a esos.
     sede_preferida_por_horario: dict[str, str | None] = field(
         default_factory=dict,
     )
@@ -297,20 +298,6 @@ def build_inputs(
     materia_de_horario: dict[str, str] = {}
     comision_de_horario: dict[str, str] = {}
     dur: dict[str, float] = {}
-    # Override de carrera para la restriccion de sede (R8). Se llena
-    # solo con horarios cuya comisión tiene `carrera_asignada != None`.
-    # Se usa mas abajo para decidir sedes admisibles por horario en vez
-    # de por materia. Ver RF-LP-15.
-    #
-    # El override vive a nivel COMISIÓN (no a nivel horario individual)
-    # porque semanticamente "la comisión está organizada para una
-    # carrera puntual" — todos los horarios de la comisión heredan la
-    # restricción de sede correspondiente.
-    carrera_asignada_por_comision: dict[str, str | None] = {
-        c.id: c.carrera_asignada for c in comisiones
-    }
-    carrera_asignada_de_horario: dict[str, str] = {}
-
     # Pins manuales: horario_id -> aula_id fijada por el usuario.
     # Se pueblan sólo si el toggle está activo y el horario tiene el
     # flag + un aula concreta. Los pins que apuntan a un aula que ya
@@ -341,9 +328,6 @@ def build_inputs(
             # strict_r5=True: los virtuales entran al modelo pero
             # marcados como "no toman aula". Contribuyen a R4.
             no_ocupa_aula_ids.add(h.id)
-        _car = carrera_asignada_por_comision.get(h.comision_id)
-        if _car:
-            carrera_asignada_de_horario[h.id] = _car
         # Red de seguridad: si el horario tiene tipo_clase=None pero la
         # materia declara una sola modalidad (hteo>0 y hlab=0, o
         # viceversa), inferimos el tipo en memoria. No persistimos: si
@@ -638,6 +622,9 @@ class LPSolution:
     alpha_resuelto: dict[str, float] = field(default_factory=dict)
     solver_seconds: float = 0.0
     error_message: str = ""
+    # False cuando el solver cortó por tiempo con una solución entera: es
+    # factible y se aplica, pero CBC no llegó a probar que sea la óptima.
+    proved_optimal: bool = True
 
 
 def build_model(
@@ -1121,6 +1108,28 @@ def solve(
 
     # PuLP status codes: 1 = Optimal, 0 = Not Solved, -1 = Infeasible,
     # -2 = Unbounded, -3 = Undefined.
+    #
+    # Con corte por tiempo (``timeLimit``) CBC informa:
+    #   - status 0 (Not Solved) si no encontró ninguna solución → "timeout";
+    #   - status 1 (Optimal) pero ``sol_status`` IntegerFeasible si encontró
+    #     una solución entera sin llegar a probar que es óptima. Se aplica
+    #     igual, marcada con ``proved_optimal=False``.
+    if status_code == pulp.LpStatusNotSolved:
+        return LPSolution(
+            status="timeout",
+            objective=None,
+            x_assignments={},
+            tipo_resuelto={},
+            over={},
+            under={},
+            alpha_resuelto={},
+            solver_seconds=elapsed,
+            error_message=(
+                f"El solver se quedó sin tiempo ({config.timeout_seconds}s) "
+                "antes de encontrar una solución."
+            ),
+            proved_optimal=False,
+        )
     if status_code != 1:
         return LPSolution(
             status="infeasible" if status_str == "infeasible" else status_str,
@@ -1172,6 +1181,10 @@ def solve(
         under=under,
         alpha_resuelto=alpha_resuelto,
         solver_seconds=elapsed,
+        proved_optimal=(
+            getattr(prob, "sol_status", None)
+            != pulp.LpSolutionIntegerFeasible
+        ),
     )
 
 
@@ -1506,6 +1519,11 @@ def persist_run(
             f"{len(inputs.no_ocupa_aula_ids)} son virtuales y no "
             "toman aula)."
         )
+        if not solution.proved_optimal:
+            resumen += (
+                f" Se alcanzó el tiempo máximo ({config.timeout_seconds}s): "
+                "solución sin prueba de optimalidad."
+            )
         causa = None
     elif reporte_estructural is not None and not reporte_estructural.factible:
         veredicto_status = "infeasible_estructural"
@@ -1534,9 +1552,10 @@ def persist_run(
     elif solution.status == "timeout":
         veredicto_status = "timeout"
         resumen = (
-            f"⏱ El solver alcanzó el timeout de "
-            f"{config.timeout_seconds}s sin resolver. Aumentá el "
-            "timeout o revisá si hay una causa estructural."
+            f"⏱ Se agotó el tiempo máximo del solver "
+            f"({config.timeout_seconds}s) sin encontrar ninguna solución. "
+            "Aumentá el tiempo máximo o revisá si hay una causa "
+            "estructural."
         )
         causa = "Timeout del solver."
     else:
@@ -1548,6 +1567,7 @@ def persist_run(
         causa = solution.error_message
     details["veredicto"] = {
         "status": veredicto_status,
+        "proved_optimal": solution.proved_optimal,
         "resumen": resumen,
         "causa_infactibilidad": causa,
         "bloqueos_diagnosticados": [
@@ -1925,7 +1945,7 @@ def _run_iis_relajacion(
         reglas_del_modelo.append("R12")
 
     for ri in reglas_del_modelo:
-        prob_r, _ = build_model(inputs, config, relax={ri})
+        prob_r, vars_r = build_model(inputs, config, relax={ri})
         feas = es_factible(prob_r, config)
         item: dict = {
             "feasible_relajado": feas,

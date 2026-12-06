@@ -326,8 +326,7 @@ def render_custom_carrera_page():
     st.title("🎓 Carreras")
     st.caption(
         "Catálogo de carreras del sistema. Cada carrera tiene sus "
-        "datos generales, sedes habilitadas para dictar sus "
-        "materias específicas y el plan de estudio (qué materias se "
+        "datos generales y el plan de estudio (qué materias se "
         "cursan en qué año y cuatrimestre)."
     )
 

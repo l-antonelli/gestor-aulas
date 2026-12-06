@@ -34,8 +34,9 @@ Usa el menú lateral para navegar entre las secciones:
 - **🏛️ Aulas**: Gestión de espacios físicos
 - **🎓 Carreras**: Carreras y planes de estudio
 - **📆 Ciclos**: Períodos lectivos y dictados
-- **📊 Planes**: Planes de cursada (comisiones, horarios y asignación automática de aulas)
+- **📊 Cursada**: Planes de cursada (comisiones, horarios y asignación automática de aulas)
 - **📅 Cronogramas**: Cronogramas de horarios (templates que alimentan los planes)
+- **📈 Inscriptos**: Inscriptos históricos por materia (base del pronóstico de demanda)
 - **📜 Historial**: Registro de cambios en el catálogo
 
 ### Funcionalidades Destacadas

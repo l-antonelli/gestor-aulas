@@ -745,7 +745,7 @@ def _render_config_form(
                 | R2 · Tipo compatible | Teórica → aulas teóricas/anfiteatros; laboratorio → labs de la lista de compatibles de la materia. | 🏛️ **Aulas** → tipo del aula y "Materias que usan este laboratorio". |
                 | R3 · Sin doble booking | Dos horarios simultáneos no comparten aula. | 📅 Cronogramas (la simultaneidad se deriva). |
                 | R4 · Horas teoría/lab | La comisión cumple las horas declaradas. | 📚 **Materias** → horas de teoría y de laboratorio. |
-                | R8 · Sedes admisibles | Sólo aulas de sedes habilitadas para la materia. | 🎓 **Carreras** → sedes habilitadas · 🏛️ Aulas → **Sedes** → default de comunes · Cronogramas → override por comisión. |
+                | R8 · Sedes admisibles | Sólo aulas de sedes habilitadas para la materia. | 📚 **Materias** → 📦 **Grupos de materias** (sedes admisibles de cada grupo). |
                 | R9 · Pins manuales | Se respetan aulas fijadas a mano. | Toggle abajo + edición manual en el panel de horarios. |
                 | R11 · Sedes consecutivas | Horarios contiguos de la misma comisión con gap corto quedan en la misma sede. | Parámetro `Margen mínimo entre sedes` de este panel. |
 
@@ -755,13 +755,13 @@ def _render_config_form(
                 |---|---|---|
                 | Ajuste al forecast (over) | Aulas que no rebalsan. | `Peso de sobre-ocupación (λ over)`. |
                 | Ajuste al forecast (under) | Aulas ajustadas al forecast. | `Peso de sub-utilización (λ under)`. |
-                | Sede preferida (R10) | Sede del lab si hay lab; si no, sede de la carrera. | `Peso de preferencia de sede (λ sede)`. |
+                | Sede preferida (R10) | Sede del lab si hay lab; si no, la sede preferida del grupo de la materia. | `Peso de preferencia de sede (λ sede)`. |
 
                 **Regla rápida de troubleshooting**
 
                 - "Este horario no encuentra aula" → revisar R2/R8:
-                  faltan labs compatibles o la carrera no tiene sedes
-                  habilitadas con aulas del tipo correcto.
+                  faltan labs compatibles o el grupo de la materia no
+                  tiene sedes admisibles con aulas del tipo correcto.
                 - "Este horario está en otra sede que la que esperaba"
                   → la preferida se saturó. Ajustar `λ sede` (subir)
                   o revisar capacidad del catálogo.
@@ -1151,6 +1151,8 @@ def _render_summary(run: LPRunDB) -> None:
         "timeout": "se agotó el tiempo",
         "error": "hubo un error",
     }.get(run.status, run.status)
+    if _aviso_sin_prueba_de_optimalidad(run) is not None:
+        _status_humano += " (tiempo máximo alcanzado: sin prueba de optimalidad)"
     st.markdown(
         f"**{status_emoji} Estado:** {_status_humano}  \n"
         f"**🕒 Corrida:** {run.run_at.strftime('%Y-%m-%d %H:%M')}"
@@ -1161,6 +1163,29 @@ def _render_summary(run: LPRunDB) -> None:
 
     if run.error_message:
         st.error(run.error_message)
+
+
+def _aviso_sin_prueba_de_optimalidad(run: LPRunDB) -> str | None:
+    """Aviso cuando la corrida cortó por tiempo con una solución factible.
+
+    CBC encontró una asignación y se aplicó, pero no llegó a probar que sea
+    la óptima. Las corridas viejas (sin el campo ``proved_optimal``) no
+    avisan.
+    """
+    import json
+    try:
+        details = json.loads(run.details_json or "{}")
+    except (TypeError, ValueError):
+        return None
+    veredicto = details.get("veredicto") or {}
+    if veredicto.get("proved_optimal") is False and run.status == "optimal":
+        return (
+            "⚠️ Se alcanzó el tiempo máximo de resolución: la asignación es "
+            "factible y quedó aplicada, pero sin prueba de optimalidad "
+            "(puede existir una mejor). Aumentá el tiempo máximo para "
+            "intentar probarla."
+        )
+    return None
 
 
 def _render_veredicto(run: LPRunDB) -> None:
@@ -1179,6 +1204,9 @@ def _render_veredicto(run: LPRunDB) -> None:
         status = veredicto.get("status", "")
         if status == "optimal":
             st.success(resumen)
+            aviso = _aviso_sin_prueba_de_optimalidad(run)
+            if aviso:
+                st.warning(aviso)
         elif status.startswith("infeasible"):
             st.error(resumen)
         elif status == "timeout":
