@@ -437,3 +437,16 @@ def test_docs_piden_renombrar_la_copia_y_abrir_la_version_que_corresponde(doc, r
     plano = _plano(request.getfixturevalue(doc)).lower()
     assert "renombrándola" in plano
     assert "versión que corresponde" in plano
+
+
+# ---------------------------------------------------------------------------
+# D-047: el cartel del desinstalador avisa que también se borran las copias
+# ---------------------------------------------------------------------------
+
+
+def test_cartel_del_desinstalador_avisa_que_se_borran_tambien_las_copias_de_seguridad(iss):
+    m = re.search(r"MsgBox\((.*?)mbConfirmation", iss, re.S)
+    assert m, "falta el cartel de confirmación del desinstalador"
+    cartel = m.group(1)
+    assert "la base de datos y sus copias de seguridad" in cartel
+    assert "Querés borrar" in cartel
