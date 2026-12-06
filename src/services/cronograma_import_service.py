@@ -179,6 +179,7 @@ class ImportResult:
     - ``materias_ignoradas``: códigos que el usuario decidió omitir.
     - ``errors``: errores encontrados al commitear (por ejemplo,
       colisión de nombre de comisión no detectada en el preview).
+    - ``avisos``: advertencias que no frenan nada (ver el campo).
     """
     entries_creados: int = 0
     comisiones_creadas: int = 0
@@ -186,6 +187,9 @@ class ImportResult:
     comisiones_borradas: int = 0
     materias_ignoradas: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    # Avisos que no son errores (por ejemplo, configuración de una comisión
+    # que el archivo ya no trae). La vista previa los muestra como warnings.
+    avisos: list[str] = field(default_factory=list)
 
 
 # =============================================================================
@@ -440,7 +444,7 @@ def commit_import(
             # Nada previo — "reemplazar" no tiene sentido; se agrega.
             decision = "agregar"
 
-        attrs_previos: dict[str, dict] = {}
+        attrs_previos = _AtributosPrevios([])
         if decision == "reemplazar":
             if mp.materia_codigo not in _ya_reemplazadas:
                 attrs_previos = _borrar_entries_y_comisiones_de_materia(
@@ -455,21 +459,66 @@ def commit_import(
             session, schedule_id, mp, result,
             attrs_previos=attrs_previos,
         )
+        # Aviso (H2): una comisión con configuración manual que el archivo ya
+        # no trae se pierde; que no sea en silencio.
+        for a in attrs_previos.sin_entregar_con_configuracion():
+            result.avisos.append(
+                f"{mp.materia_codigo}: la comisión '{a['nombre']}' "
+                f"(código {a['numero']}) tenía cupo, peso, carrera o "
+                "descripción configurados y no está en el archivo: esa "
+                "configuración se pierde."
+            )
 
     session.commit()
     return result
 
 
+class _AtributosPrevios:
+    """Atributos manuales (cupo, descripción, peso, carrera) de las comisiones
+    que "reemplazar" acaba de borrar, para devolvérselos a las que se creen.
+
+    Se buscan **por código** (``numero``, la identidad que declara la cátedra)
+    y, si no hay coincidencia, **por nombre canónico** (``strip().lower()``;
+    es la única clave cuando el archivo no trae código). Cada configuración se
+    entrega una sola vez. Hallazgo H2 de la auditoría de comisiones: antes
+    sólo se buscaba por nombre y un Excel con sólo códigos, o una comisión
+    renombrada, perdían la configuración en silencio.
+    """
+
+    def __init__(self, atributos: list[dict]):
+        self._pendientes = list(atributos)
+
+    def __bool__(self) -> bool:
+        return bool(self._pendientes)
+
+    def tomar(self, codigo: Optional[int], canon: str) -> Optional[dict]:
+        if codigo is not None:
+            for a in self._pendientes:
+                if a["numero"] == codigo:
+                    self._pendientes.remove(a)
+                    return a
+        for a in self._pendientes:
+            if a["canon"] == canon:
+                self._pendientes.remove(a)
+                return a
+        return None
+
+    def sin_entregar_con_configuracion(self) -> list[dict]:
+        """Las que quedaron sin comisión del archivo y tenían algo configurado
+        a mano (distinto de lo que se crea por defecto)."""
+        return [a for a in self._pendientes if a["configurada"]]
+
+
 def _borrar_entries_y_comisiones_de_materia(
     session: Session, schedule_id: str, materia_codigo: str,
     result: ImportResult,
-) -> dict[str, dict]:
+) -> "_AtributosPrevios":
     """Borra todas las entries y comisiones de una materia en un cronograma.
 
-    Devuelve una instantánea ``{nombre_canónico: atributos}`` de las
-    comisiones borradas (``cupo``, ``descripcion``, ``coef_asignacion``,
-    ``carrera_asignada``, ``numero``) para que el caller pueda
-    restituirlos en las comisiones homónimas que cree después.
+    Devuelve una instantánea de las comisiones borradas (``cupo``,
+    ``descripcion``, ``coef_asignacion``, ``carrera_asignada``, ``numero``)
+    para que el caller pueda restituirlos en las comisiones que cree
+    después: por código y, si no coincide, por nombre (``_AtributosPrevios``).
 
     Fix auditoría H1 (2026-09-23): antes el modo "reemplazar" borraba
     la ``ComisionDB`` y la recreaba desde cero con los defaults del
@@ -490,19 +539,32 @@ def _borrar_entries_y_comisiones_de_materia(
     coms = list_comisiones_for_schedule_materia(
         session, schedule_id, materia_codigo,
     )
-    attrs_previos: dict[str, dict] = {}
+    from src.services.comision_service import _resolve_default_cupo
+
+    cupo_default = _resolve_default_cupo(session, materia_codigo)
+    atributos: list[dict] = []
     for c in coms:
-        attrs_previos[(c.nombre or "").strip().lower()] = {
+        atributos.append({
+            "canon": (c.nombre or "").strip().lower(),
+            "nombre": c.nombre,
             "cupo": c.cupo,
             "descripcion": c.descripcion,
             "coef_asignacion": c.coef_asignacion,
             "carrera_asignada": c.carrera_asignada,
             "numero": c.numero,
-        }
+            # ¿hay algo puesto a mano? (peso distinto del reparto parejo,
+            # cupo distinto del de la materia, descripción o carrera)
+            "configurada": bool(
+                c.descripcion
+                or c.carrera_asignada
+                or c.cupo != cupo_default
+                or abs(c.coef_asignacion - 1.0 / len(coms)) > 1e-6
+            ),
+        })
         session.delete(c)
     result.comisiones_borradas += len(coms)
     session.flush()
-    return attrs_previos
+    return _AtributosPrevios(atributos)
 
 
 def _agregar_comisiones_nuevas(
@@ -510,7 +572,7 @@ def _agregar_comisiones_nuevas(
     schedule_id: str,
     mp: "MateriaEnPreview",
     result: ImportResult,
-    attrs_previos: dict[str, dict] | None = None,
+    attrs_previos: "_AtributosPrevios | None" = None,
 ) -> None:
     """Crea las comisiones + entries nuevas de una materia.
 
@@ -518,13 +580,14 @@ def _agregar_comisiones_nuevas(
       la comisión del archivo se rechaza (unicidad) y el error se
       acumula en ``result.errors``. Con "reemplazar" recién aplicado no
       hay colisiones posibles porque se acaba de borrar todo.
-    - ``attrs_previos`` (fix H1, 2026-09-23): instantánea de atributos
-      de las comisiones que el modo "reemplazar" acaba de borrar. Si el
-      nombre canónico coincide, se restituyen ``cupo``, ``descripcion``,
-      ``coef_asignacion``, ``carrera_asignada`` y ``numero`` — el
-      archivo de horarios no trae esos campos y no puede reponerlos.
+    - ``attrs_previos`` (fix H1, 2026-09-23; H2, 2026-12-05): instantánea
+      de atributos de las comisiones que el modo "reemplazar" acaba de
+      borrar. Si el código coincide (o, si no, el nombre canónico), se
+      restituyen ``cupo``, ``descripcion``, ``coef_asignacion``,
+      ``carrera_asignada`` y ``numero`` — el archivo de horarios no trae
+      esos campos y no puede reponerlos.
     """
-    attrs_previos = attrs_previos or {}
+    attrs_previos = attrs_previos or _AtributosPrevios([])
     # Nombres canónicos ya usados (comisiones que sobrevivieron).
     coms_actuales = list_comisiones_for_schedule_materia(
         session, schedule_id, mp.materia_codigo,
@@ -562,7 +625,7 @@ def _agregar_comisiones_nuevas(
             )
             continue
 
-        _prev = attrs_previos.get(canon)
+        _prev = attrs_previos.tomar(com_new.codigo, canon)
         # Número: el código declarado en el archivo manda; sino el
         # número previo restituido por "reemplazar"; sino autoderivar.
         _numero = com_new.codigo
@@ -826,6 +889,7 @@ def crear_shadow_import(
     # descartarlos en silencio.
     for _err in _commit_res.errors:
         preview.warnings.append(f"Al aplicar sobre el preview: {_err}")
+    preview.warnings.extend(_commit_res.avisos)
 
     # Plantilla completa (fix revisión 2026-09-30): el archivo es la
     # foto entera del cronograma, así que una materia del destino que

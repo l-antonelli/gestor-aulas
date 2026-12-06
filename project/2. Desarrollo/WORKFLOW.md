@@ -680,11 +680,14 @@ hoja por año lectivo.
      la comisión del archivo se rechaza si el nombre choca (unicidad
      case-insensitive dentro de la misma materia) y el error se
      acumula en `result.errors`. Con `reemplazar`, borra entries +
-     comisiones previas antes de crear las nuevas, **preservando los
-     atributos manuales de las comisiones homónimas** (cupo,
-     descripción, coeficiente de asignación, carrera asignada — el
-     archivo de horarios no trae esos campos y no puede reponerlos;
-     fix auditoría 2026-09-23). Con `ignorar`, la materia queda
+     comisiones previas antes de crear las nuevas, **devolviendo los
+     atributos manuales** (cupo, descripción, coeficiente de
+     asignación, carrera asignada — el archivo de horarios no trae esos
+     campos y no puede reponerlos; fix auditoría 2026-09-23) **por
+     código de comisión** y, si el código no coincide, por nombre (sin
+     código en el archivo, por nombre; fix 2026-12-05, H2). Si una
+     comisión con configuración manual ya no está en el archivo, la
+     vista previa avisa que esa configuración se pierde. Con `ignorar`, la materia queda
      intacta. Si el archivo trae el mismo dictado bajo dos códigos
      que resuelven a la misma materia (código de plan + Guaraní), el
      borrado del `reemplazar` se hace una sola vez y el segundo
