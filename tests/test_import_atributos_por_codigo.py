@@ -329,3 +329,38 @@ class TestComisionSinCodigoNoRecuperaUnNumeroDeclaradoPorOtra:
         with pytest.raises(ValueError) as exc:
             _verificar_numeros_unicos(session, sched.id, prev)
         assert "código 1" in str(exc.value) and "'A'" in str(exc.value)
+
+
+class TestMateriasIgnoradasNoSeVerifican:
+    """C6 (revisión final de #10): un número repetido que ya venía de antes en una
+    materia que el usuario mandó a "ignorar" no debe rechazar el archivo entero."""
+
+    def _prev(self, sched):
+        from src.services.cronograma_import_service import (
+            ImportPreview, MateriaEnPreview,
+        )
+        return ImportPreview(schedule_id=sched.id, materias=[MateriaEnPreview(
+            materia_codigo=MAT, materia_nombre="x", resolution_type="direct",
+        )])
+
+    def test_si_la_materia_se_ignora_el_duplicado_viejo_no_rechaza(self, session, sched):
+        from src.services.cronograma_import_service import _verificar_numeros_unicos
+        _comision(session, sched, 1, "A", cupo=30, coef=0.5)
+        _comision(session, sched, 1, "B", cupo=30, coef=0.5, dia="Martes")
+        _verificar_numeros_unicos(
+            session, sched.id, self._prev(sched), materias_ignoradas=[MAT],
+        )
+
+    def test_si_no_se_ignora_sigue_rechazando(self, session, sched):
+        from src.services.cronograma_import_service import _verificar_numeros_unicos
+        _comision(session, sched, 1, "A", cupo=30, coef=0.5)
+        _comision(session, sched, 1, "B", cupo=30, coef=0.5, dia="Martes")
+        with pytest.raises(ValueError):
+            _verificar_numeros_unicos(session, sched.id, self._prev(sched))
+
+    def test_commit_import_con_ignorar_no_rechaza_el_archivo(self, session, sched):
+        from src.services.cronograma_import_service import commit_import
+        _comision(session, sched, 1, "A", cupo=30, coef=0.5)
+        _comision(session, sched, 1, "B", cupo=30, coef=0.5, dia="Martes")
+        res = commit_import(session, self._prev(sched), {MAT: "ignorar"})
+        assert res.materias_ignoradas == [MAT]

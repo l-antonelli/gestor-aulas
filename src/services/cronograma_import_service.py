@@ -41,7 +41,7 @@ from __future__ import annotations
 import uuid
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Literal, Optional
+from typing import Iterable, Literal, Optional
 
 from sqlmodel import Session, select
 
@@ -473,7 +473,10 @@ def commit_import(
     # puede tener dos comisiones con el mismo número. Con la asignación de
     # números de `_agregar_comisiones_nuevas` no debería pasar; si pasara,
     # se deshace todo y se rechaza el archivo diciendo cuál.
-    _verificar_numeros_unicos(session, schedule_id, preview)
+    _verificar_numeros_unicos(
+        session, schedule_id, preview,
+        materias_ignoradas=result.materias_ignoradas,
+    )
 
     session.commit()
     return result
@@ -481,10 +484,17 @@ def commit_import(
 
 def _verificar_numeros_unicos(
     session: Session, schedule_id: str, preview: "ImportPreview",
+    materias_ignoradas: Iterable[str] = (),
 ) -> None:
     """Levanta ``ValueError`` (después de deshacer lo aplicado) si en alguna
-    materia del preview quedaron dos comisiones con el mismo número."""
-    materias = {mp.materia_codigo for mp in preview.materias}
+    materia del preview quedaron dos comisiones con el mismo número.
+
+    Las materias en "ignorar" no se tocaron: un duplicado que ya venía de
+    antes en ellas no es culpa del archivo y no lo rechaza (C6).
+    """
+    materias = {mp.materia_codigo for mp in preview.materias} - set(
+        materias_ignoradas
+    )
     if not materias:
         return
     session.flush()
