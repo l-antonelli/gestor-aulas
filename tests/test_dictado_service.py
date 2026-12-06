@@ -722,6 +722,21 @@ class TestUpdateDictado:
         assert updated is not None
         assert updated.virtual is True
 
+    def test_update_virtual_puede_volver_a_heredar(self, session, ciclo_1c, materias):
+        """D-034: `virtual=None` es 'Heredar' y tiene que persistirse."""
+        create_dictados_for_ciclo(session, "2025-1C")
+        d = get_dictados_for_ciclo(session, "2025-1C")[0]
+        update_dictado(session, d.id, virtual=True)
+        assert update_dictado(session, d.id, virtual=None).virtual is None
+        session.refresh(d)
+        assert d.virtual is None
+
+    def test_update_sin_virtual_no_toca_el_valor(self, session, ciclo_1c, materias):
+        create_dictados_for_ciclo(session, "2025-1C")
+        d = get_dictados_for_ciclo(session, "2025-1C")[0]
+        update_dictado(session, d.id, virtual=True)
+        assert update_dictado(session, d.id).virtual is True
+
     def test_update_nonexistent_returns_none(self, session):
         result = update_dictado(session, "nonexistent-id", virtual=True)
         assert result is None

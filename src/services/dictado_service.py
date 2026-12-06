@@ -439,6 +439,16 @@ def _build_dictado_item(
     anio_plan = entries[0].anio_plan if entries else None
     cuatri_plan = entries[0].cuatrimestre_plan if entries else None
     razon = _razon_para_dictado(session, materia, ciclo, plan_version_ids)
+    omitir_sin_efecto = None
+    if materia.periodo != "cuatrimestral":
+        omitir_sin_efecto = (
+            "Es una materia anual: la regla de recursado nunca la omite."
+        )
+    elif len(carrera_codigos) > 1:
+        omitir_sin_efecto = (
+            "Es compartida por varias carreras: la regla de recursado "
+            "nunca omite materias compartidas."
+        )
     return {
         "dictado_id": dictado.id if dictado else None,
         "materia_codigo": materia.codigo,
@@ -453,6 +463,9 @@ def _build_dictado_item(
         "cuatrimestre_plan": cuatri_plan,
         "accion": accion,
         "razon": razon,
+        # Motivo por el que "Omitir en regla" no cambiaría nada (anual o
+        # compartida); None si omitir sí tiene efecto en algún ciclo.
+        "omitir_sin_efecto": omitir_sin_efecto,
     }
 
 
@@ -966,22 +979,28 @@ def has_dictados_for_ciclo(session: Session, ciclo_id: str) -> bool:
     return session.exec(statement).one() > 0
 
 
+# Valor por defecto de `update_dictado(virtual=...)`: "no tocar el campo".
+# Hace falta porque `None` es un valor válido (Heredar de la materia).
+SIN_CAMBIO = object()
+
+
 def update_dictado(
     session: Session,
     dictado_id: str,
-    virtual: Optional[bool] = None,
+    virtual: Optional[bool] = SIN_CAMBIO,  # type: ignore[assignment]
 ) -> Optional[DictadoDB]:
     """Update the ``virtual`` flag on a dictado.
 
     Semantica nueva: no hay flag `activo` — para desactivar un dictado
     hay que borrarlo con ``borrar_dictado_de_ciclo``. `virtual` es
-    Optional[bool] (None = heredar de la materia, True/False = override).
+    Optional[bool] (None = heredar de la materia, True/False = override);
+    si no se pasa, el campo no se toca.
     """
     dictado = session.get(DictadoDB, dictado_id)
     if dictado is None:
         return None
 
-    if virtual is not None:
+    if virtual is not SIN_CAMBIO:
         dictado.virtual = virtual
 
     session.add(dictado)

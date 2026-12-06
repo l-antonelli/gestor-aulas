@@ -19,12 +19,26 @@ from src.services.dictado_service import (
     get_dictados_for_ciclo,
     get_drift_summary,
     get_skipped_materias_for_ciclo,
-    sync_dictados_para_ciclo,
     swap_plan_version_for_ciclo,
     update_dictado,
 )
 from src.services.crud_services import carrera_service
-from src.ui.divergencias_panel import render_panel_divergencias
+from src.ui.divergencias_panel import (
+    etiqueta_crear_faltantes,
+    render_panel_divergencias,
+)
+from src.ui.dictado_etiquetas import (
+    REC_OPCIONES,
+    VIRT_OPCIONES,
+    estado_resumen,
+    excepcion_modalidad,
+    EXCEPCION_RECURSADO,
+    rec_label,
+    rec_valor,
+    virt_label,
+    virt_valor,
+)
+from src.ui.estado_widget import reconciliar_widget
 
 init_db()
 
@@ -358,23 +372,21 @@ with tab_dictados:
             _cfg3.metric("Materias", _cfg_n_mats)
             _cfg4.metric("Optativas", _cfg_n_optativas)
             _cfg5.metric(
-                "Recursado configurado a mano",
+                "Recursado propio (Sí/No)",
                 _cfg_n_override,
                 help=(
-                    "Cantidad de materias que tienen su regla de "
-                    "recursado personalizada (distinta a la de la "
-                    "carrera). Se configura desde la lista de abajo."
+                    "Cantidad de materias a las que se les puso Recursado "
+                    "= Sí o No en el catálogo (en vez de 'Como la "
+                    "carrera'). Se cambia desde la lista de abajo."
                 ),
             )
             if _cfg_n_no_recursado:
                 st.caption(
-                    f"⚠️ {_cfg_n_no_recursado} carrera(s) tienen "
-                    "'permite recursado' desactivado: las materias "
-                    "específicas del cuatrimestre opuesto **no se "
-                    "van a crear** cuando toques 'Crear dictados' "
-                    "(la razón queda anotada). Podés forzar la "
-                    "creación desde el panel de divergencias más "
-                    "abajo."
+                    f"ℹ️ {_cfg_n_no_recursado} carrera(s) tienen la opción "
+                    "'La carrera dicta recursado' apagada: sus materias "
+                    "del otro cuatrimestre no se crean con el botón "
+                    "'Crear dictados' (se pueden crear de a una, y quedan "
+                    "marcadas como 🔶 excepción)."
                 )
             if _cfg_n_inactive:
                 st.caption(
@@ -382,107 +394,71 @@ with tab_dictados:
                     "siguen apareciendo en planes y se crean "
                     "dictados igual."
                 )
-            st.caption(
-                "Modificá la configuración de recursado (a nivel "
-                "carrera y a nivel materia) y la versión del plan "
-                "de estudio dentro de cada sección de carrera "
-                "abajo. Después tocá **🔄 Sincronizar según "
-                "reglas** para alinear los dictados con la "
-                "configuración actualizada."
-            )
 
             st.divider()
 
-            # --- Create + Sync buttons ---
-            st.caption(
-                "**Crear dictados** genera automáticamente los "
-                "dictados del ciclo a partir del plan de estudio y "
-                "las reglas de recursado. Podés apretarlo las "
-                "veces que quieras: si ya existen, no los duplica.\n\n"
-                "**Sincronizar según reglas** revisa los dictados "
-                "existentes contra la configuración actual y "
-                "propone crear los que faltan o borrar los que "
-                "quedaron sueltos (útil después de modificar el "
-                "recursado de una carrera o de cambiar la versión "
-                "del plan)."
-            )
-            # Drift summary: detecta divergencias (to_create, to_delete,
-            # rule_says_skip_but_exists). Se muestra como un warning al
-            # lado del botón Sincronizar para que el usuario sepa si hay
-            # cambios pendientes después de tocar configuración.
+            # --- Crear los dictados que faltan ---
+            # Un botón, un efecto: este sólo CREA (nunca borra). Borrar los
+            # dictados que sobran es el botón del panel de abajo.
             with next(get_session()) as _drift_sess:
                 _drift = get_drift_summary(_drift_sess, sel_ciclo_dict)
 
-            _bcol1, _bcol2, _bcol3 = st.columns([1, 1.4, 3])
+            _bcol1, _bcol2 = st.columns([2, 3])
             with _bcol1:
                 _do_create = st.button(
-                    "➕ Crear Dictados",
+                    etiqueta_crear_faltantes(len(_drift.to_create)),
                     type="primary",
                     key="btn_create_dictados",
-                )
-            with _bcol2:
-                _do_recompute = st.button(
-                    "🔄 Sincronizar según reglas",
-                    key="btn_recompute_dictados",
+                    disabled=not _drift.to_create,
                     help=(
-                        "Compara los dictados existentes contra las reglas "
-                        "vigentes y muestra qué se crearía o borraría."
+                        "Crea el dictado de cada materia del plan que "
+                        "todavía no lo tiene. No borra nada."
                     ),
                 )
-            with _bcol3:
+            with _bcol2:
                 if _drift.is_clean:
-                    st.success("✅ Dictados al día con la configuración.")
+                    st.success("✅ El ciclo coincide con el plan.")
                 else:
                     _drift_parts = []
                     if _drift.to_create:
                         _drift_parts.append(
-                            f"➕ {len(_drift.to_create)} sin dictado"
+                            f"➕ faltan {len(_drift.to_create)}"
                         )
                     if _drift.to_delete:
                         _drift_parts.append(
-                            f"🗑️ {len(_drift.to_delete)} huérfano(s)"
+                            f"🗑️ sobran {len(_drift.to_delete)}"
                         )
                     if _drift.rule_says_skip_but_exists:
                         _drift_parts.append(
-                            f"⚠️ {len(_drift.rule_says_skip_but_exists)} "
-                            "existen pero la regla dice que no"
+                            f"🔶 {len(_drift.rule_says_skip_but_exists)} "
+                            "excepciones"
                         )
                     st.warning(
-                        "⚠️ Divergencias: " + " · ".join(_drift_parts)
-                        + " · Panel de gestión abajo ↓"
+                        "⚠️ El ciclo no coincide con el plan: "
+                        + " · ".join(_drift_parts)
+                        + " · detalle abajo ↓"
                     )
 
-            # Panel de divergencias con acciones fila-a-fila (Fase 2).
-            # Se muestra siempre — cuando no hay divergencias, un banner
-            # verde confirma que el ciclo esta alineado.
+            # Panel con acciones fila-a-fila. Se muestra siempre: cuando
+            # todo coincide, un banner verde lo confirma.
             with st.container(border=True):
                 render_panel_divergencias(sel_ciclo_dict, _drift)
 
-            # Guard: si hay cambios pendientes en batch, bloquear las
-            # operaciones globales (Crear Dictados, Sincronizar) que
-            # pisarían los toggles. El usuario debe aplicar o descartar
-            # primero. Leemos un flag persistido por el render anterior
-            # porque en este punto del flujo todavía no se cargaron los
-            # dictados (se cargan más abajo).
+            # Guard: si hay cambios sin guardar en los selectores, bloquear
+            # "Crear dictados", que pisaría esos selectores. La persona debe
+            # guardar o descartar primero. Leemos un flag persistido por el
+            # render anterior porque en este punto del flujo todavía no se
+            # cargaron los dictados (se cargan más abajo).
             _has_pending_for_guard = bool(
                 st.session_state.get("dict_pending_count", 0) > 0
             )
 
-            if _do_create:
-                if _has_pending_for_guard:
-                    st.error(
-                        "Tenés cambios pendientes sin aplicar. Apretá "
-                        "**💾 Aplicar cambios** abajo o **🚫 Descartar** "
-                        "antes de crear/sincronizar dictados."
-                    )
-                    _do_create = False
-            if _do_recompute and _has_pending_for_guard:
+            if _do_create and _has_pending_for_guard:
                 st.error(
-                    "Tenés cambios pendientes sin aplicar. Apretá "
-                    "**💾 Aplicar cambios** abajo o **🚫 Descartar** "
-                    "antes de crear/sincronizar dictados."
+                    "Tenés cambios sin guardar. Apretá **💾 Guardar** abajo "
+                    "o **↩️ Descartar** antes de crear dictados."
                 )
-                _do_recompute = False
+                _do_create = False
 
             if _do_create:
                 with next(get_session()) as session:
@@ -500,109 +476,12 @@ with tab_dictados:
                         msg_parts.append(f"{result.skipped} ya existentes")
                     if result.skipped_recursado:
                         msg_parts.append(
-                            f"{result.skipped_recursado} omitidos por recursado"
+                            f"{result.skipped_recursado} omitidos porque "
+                            "Recursado dice que no"
                         )
                     st.success(f"Dictados: {', '.join(msg_parts)}")
                     st.session_state["dict_resync_pending"] = True
                     st.rerun()
-
-            if _do_recompute:
-                with next(get_session()) as session:
-                    sync = sync_dictados_para_ciclo(
-                        session, sel_ciclo_dict, apply=False,
-                    )
-                st.session_state["dict_sync_preview"] = {
-                    "ciclo": sel_ciclo_dict,
-                    "to_create": sync.to_create,
-                    "to_delete": sync.to_delete,
-                    "rule_says_skip_but_exists": sync.rule_says_skip_but_exists,
-                }
-
-            # --- Sync preview UI ---
-            _sprev = st.session_state.get("dict_sync_preview")
-            if _sprev and _sprev.get("ciclo") == sel_ciclo_dict:
-                _to_create = _sprev["to_create"]
-                _to_delete = _sprev["to_delete"]
-                _keep_skip = _sprev.get("rule_says_skip_but_exists", [])
-                _n_changes = len(_to_create) + len(_to_delete)
-                if _n_changes == 0 and not _keep_skip:
-                    st.info("Los dictados del ciclo ya están alineados.")
-                    st.session_state.pop("dict_sync_preview", None)
-                else:
-                    with st.container(border=True):
-                        st.markdown(
-                            f"**Vista previa de sincronización** — "
-                            f"{len(_to_create)} a crear, "
-                            f"{len(_to_delete)} a borrar."
-                        )
-                        if _to_create:
-                            with st.expander(
-                                f"➕ Materias sin dictado ({len(_to_create)})",
-                                expanded=True,
-                            ):
-                                for it in _to_create:
-                                    st.write(
-                                        f"- **{it['materia_codigo']}** — "
-                                        f"{it['materia_nombre']}"
-                                    )
-                        if _to_delete:
-                            with st.expander(
-                                f"🗑️ Dictados huérfanos ({len(_to_delete)})",
-                                expanded=True,
-                            ):
-                                for it in _to_delete:
-                                    st.write(
-                                        f"- `{it['dictado_codigo']}` "
-                                        f"({it['materia_codigo']})"
-                                    )
-                        if _keep_skip:
-                            with st.expander(
-                                f"⚠️ Existen pero la regla dice que no "
-                                f"({len(_keep_skip)})",
-                                expanded=False,
-                            ):
-                                st.caption(
-                                    "Los dejamos como están. Borralos "
-                                    "manualmente desde la grilla si "
-                                    "querés."
-                                )
-                                for it in _keep_skip:
-                                    st.write(
-                                        f"- **{it['materia_codigo']}** — "
-                                        f"{it['materia_nombre']}  \n"
-                                        f"  _{it['razon']}_"
-                                    )
-                        _ac1, _ac2, _ = st.columns([1, 1, 3])
-                        with _ac1:
-                            if st.button(
-                                "Aplicar sincronización",
-                                type="primary",
-                                key="btn_apply_sync",
-                                disabled=(_n_changes == 0),
-                            ):
-                                with next(get_session()) as session:
-                                    res = sync_dictados_para_ciclo(
-                                        session, sel_ciclo_dict, apply=True,
-                                    )
-                                st.success(
-                                    f"{res.n_changes} cambio(s) aplicado(s)."
-                                )
-                                st.session_state.pop(
-                                    "dict_sync_preview", None,
-                                )
-                                st.session_state.pop(
-                                    "dict_pending_count", None,
-                                )
-                                st.session_state["dict_resync_pending"] = True
-                                st.rerun()
-                        with _ac2:
-                            if st.button(
-                                "Cancelar", key="btn_cancel_sync",
-                            ):
-                                st.session_state.pop(
-                                    "dict_sync_preview", None,
-                                )
-                                st.rerun()
 
             st.divider()
 
@@ -716,64 +595,47 @@ with tab_dictados:
                 skipped_razones = {sm.materia_codigo: sm.razon for sm in skipped_list}
 
             # =========================================================
-            # Resync de session_state tras operaciones bulk
+            # Que los controles muestren lo que hay en la base
             # =========================================================
             #
-            # Streamlit retiene los valores del session_state de cada
-            # widget mientras la página vive. Si una operación bulk
-            # (Recalcular, Crear Dictados, bulk activate desde
-            # Validaciones) modificó `DictadoDB.activo`/`.virtual` en
-            # DB sin pasar por el flujo del checkbox, el session_state
-            # queda stuck con el valor viejo. El siguiente render del
-            # toggle muestra ese valor stuck (Streamlit ignora
-            # `value=` cuando hay session_state), divergiendo del
-            # badge que sí lee de DB.
-            #
-            # NO podemos hacer este resync siempre: en un render
-            # normal, después de que el usuario toca un toggle,
-            # session_state ≠ DB es esperado (el toggle entra al batch
-            # de "Cambios pendientes"). Si borráramos session_state
-            # ahí, perderíamos el cambio del usuario.
-            #
-            # Solución: cada operación bulk setea un flag
-            # `dict_resync_pending=True` antes del st.rerun(). En el
-            # próximo render lo consumimos: re-sincronizamos
-            # session_state con DB para todos los toggles del ciclo
-            # actual y limpiamos el flag.
-            if st.session_state.pop("dict_resync_pending", False):
-                _dictado_id_to_db = {d.id: d for d in dictados}
-                _materia_to_db = {m.codigo: m for m in mats}
-                for _k in list(st.session_state.keys()):
-                    if not isinstance(_k, str):
+            # Un selector con `key` tiene una copia del valor en el servidor
+            # (session_state) y otra en el navegador. Tras una acción que
+            # cambió la base (Recursado de la materia, Guardar, Descartar,
+            # Crear dictados...) el selector se vuelve a crear, pero si no se
+            # le asigna el valor explícitamente el navegador sigue mostrando
+            # el viejo hasta navegar a otra página. `reconciliar_widget`
+            # (src/ui/estado_widget.py) se lo asigna: la base siempre gana,
+            # salvo un cambio pendiente de la persona (selector tocado y sin
+            # aplicar). Tiene que correr ANTES de crear los selectores y de
+            # calcular los pendientes. Reemplaza al viejo flag
+            # `dict_resync_pending`.
+            st.session_state.pop("dict_resync_pending", None)
+            _ciclos_base: dict = st.session_state.setdefault("_ciclos_base", {})
+            _dictado_id_to_db = {d.id: d for d in dictados}
+            _materia_to_db = {m.codigo: m for m in mats}
+            for _k in list(st.session_state.keys()):
+                if not isinstance(_k, str):
+                    continue
+                if _k.startswith("virtual_"):
+                    _d = _dictado_id_to_db.get(_k.rsplit("_", 1)[-1])
+                    if _d is None:
                         continue
-                    if _k.startswith("virtual_"):
-                        _did = _k.rsplit("_", 1)[-1]
-                        _d = _dictado_id_to_db.get(_did)
-                        if _d is not None:
-                            # `d.virtual` es Optional[bool]; el widget
-                            # usa un selectbox de 3 estados.
-                            st.session_state[_k] = (
-                                "Heredar" if _d.virtual is None
-                                else ("Virtual" if _d.virtual else "Presencial")
-                            )
-                    elif _k.startswith("rec_mat_"):
-                        # rec_mat_{ns}_{carrera}_{materia_codigo}
-                        # materia_codigo puede tener underscores; el
-                        # split por "_" no es trivial. Inferimos: la
-                        # materia_codigo es lo que viene después del
-                        # cuarto "_".
-                        parts = _k.split("_", 4)
-                        if len(parts) >= 5:
-                            _mc = parts[4]
-                            _m = _materia_to_db.get(_mc)
-                            if _m is not None:
-                                st.session_state[_k] = (
-                                    "Según Carrera"
-                                    if _m.dicta_recursado is None
-                                    else (
-                                        "Sí" if _m.dicta_recursado else "No"
-                                    )
-                                )
+                    _db_lbl = virt_label(_d.virtual)
+                elif _k.startswith("rec_mat_"):
+                    # rec_mat_{ns}_{carrera}_{materia_codigo}
+                    _parts = _k.split("_", 4)
+                    _m = (
+                        _materia_to_db.get(_parts[4])
+                        if len(_parts) >= 5 else None
+                    )
+                    if _m is None:
+                        continue
+                    _db_lbl = rec_label(_m.dicta_recursado)
+                else:
+                    continue
+                reconciliar_widget(
+                    st.session_state, _ciclos_base, _k, _db_lbl,
+                )
 
             if not items_by_carrera and not items_comunes_by_mat:
                 st.info(
@@ -803,7 +665,22 @@ with tab_dictados:
                 for it in items if it["pe"].optativa
             }
 
-            _ms1, _ms2, _ms3 = st.columns(3)
+            # Excepciones 🔶: dictados que Recursado no esperaba (el
+            # diagnóstico ya los calcula) y dictados con una modalidad
+            # distinta a la de su materia.
+            _exc_rec_codes = {
+                it["materia_codigo"] for it in _drift.rule_says_skip_but_exists
+            }
+            _to_create_codes = {it["materia_codigo"] for it in _drift.to_create}
+            _n_exc_modalidad = sum(
+                1 for d in dictados
+                if d.materia_codigo in mat_map and excepcion_modalidad(
+                    d.virtual, mat_map[d.materia_codigo].virtual,
+                )
+            )
+            _n_exc = len(_exc_rec_codes) + _n_exc_modalidad
+
+            _ms1, _ms2, _ms3, _ms4 = st.columns(4)
             _ms1.metric("Dictados existentes", _n_dictados)
             _ms2.metric(
                 "Marcados como virtuales",
@@ -816,6 +693,16 @@ with tab_dictados:
                 ),
             )
             _ms3.metric("Optativas", len(_opt_codigos))
+            _ms4.metric(
+                "🔶 Excepciones",
+                _n_exc,
+                help=(
+                    "Dictados de este ciclo que se apartan del catálogo: "
+                    "existen aunque Recursado dice que la materia no se "
+                    "dicta en este cuatrimestre, o tienen una modalidad "
+                    "(virtual/presencial) distinta a la de la materia."
+                ),
+            )
             st.caption(
                 "Un **dictado** representa 'esta materia se dicta "
                 "en este ciclo'. Si una materia del plan de la "
@@ -828,31 +715,40 @@ with tab_dictados:
                 "ℹ️ Cómo funciona esta página", expanded=False,
             ):
                 st.markdown(
-                    "**Divergencias entre plan y regla** se muestran en "
-                    "el panel de arriba con acciones fila-a-fila:\n\n"
-                    "- **➕ Materias del plan sin dictado**: la regla "
-                    "actual permite crearlas — apretá `[✅ Crear]` o "
-                    "`[⚡ Aplicar todo]` para que aparezcan.\n"
-                    "- **🗑️ Dictados huérfanos**: existen pero la materia "
-                    "ya no está en el plan del ciclo.\n"
-                    "- **⚠️ Existen pero la regla dice que no**: "
-                    "dictados que se crearon a mano (o antes de un "
-                    "cambio de política). `[🗑️ Borrar]` para sacarlos "
-                    "o `[⬆️ Promover a regla]` para actualizar la "
-                    "política.\n\n"
-                    "**En la grilla por carrera** cada fila tiene:\n\n"
-                    "- Selector **Recursado** (Según Carrera / Sí / No) "
-                    "que setea `MateriaDB.dicta_recursado`. Sólo aplica "
-                    "en ciclos futuros; para el actual, sincronizá con "
-                    "🔄.\n"
-                    "- Botón **🗑️ Borrar** para eliminar el dictado del "
-                    "ciclo.\n"
-                    "- Selector **Virtual** de 3 estados (Heredar / "
-                    "Virtual / Presencial) para el override del "
-                    "dictado. Los horarios individuales pueden también "
-                    "ser marcados como virtuales desde la grilla del "
-                    "plan."
+                    "**Un dictado** es 'esta materia se dicta en este "
+                    "ciclo'. Si existe la fila, se dicta; para que no se "
+                    "dicte, se borra.\n\n"
+                    "**Recursado** es: *¿la materia se dicta también en el "
+                    "otro cuatrimestre* (el que no le corresponde según el "
+                    "plan)? Se define por carrera ('La carrera dicta "
+                    "recursado') y se puede cambiar materia por materia "
+                    "(Como la carrera / Sí / No). **Son datos del "
+                    "catálogo: valen para todos los ciclos.**\n\n"
+                    "**Un botón, un efecto:**\n\n"
+                    "- **➕ Crear los dictados que faltan** sólo crea; "
+                    "nunca borra.\n"
+                    "- **🗑️ Borrar los dictados cuya materia ya no está en "
+                    "el plan** sólo borra (pide confirmar).\n"
+                    "- **🚫 / ✔️ Recursado de la materia** guarda el valor "
+                    "en el catálogo; el dictado de este ciclo no cambia.\n\n"
+                    "**🔶 Excepción** es un dictado que existe aunque "
+                    "Recursado dice que la materia no se dicta en este "
+                    "cuatrimestre, o una modalidad (virtual/presencial) "
+                    "distinta a la de la materia. Se marca para que se vea; "
+                    "no se borra solo.\n\n"
+                    "**Cómo se guarda cada cosa:** los selectores de "
+                    "Recursado de la materia y Modalidad en este ciclo "
+                    "quedan como *cambios sin guardar* hasta que apretes "
+                    "**💾 Guardar**; los botones del panel y el interruptor "
+                    "de la carrera se guardan al instante."
                 )
+
+            st.caption(
+                "📚 **Catálogo de la materia** (incluye Recursado) vale para "
+                "**todos los ciclos**. 📆 **En este ciclo** (incluye "
+                "Modalidad) vale **sólo para este ciclo**. 🔶 marca lo del "
+                "ciclo que se aparta del catálogo."
+            )
 
             st.divider()
 
@@ -965,7 +861,7 @@ with tab_dictados:
             # hace clicks rápidos en sucesión, lo que cancelaba commits
             # intermedios y hacía "perder" cambios. Acá detectamos diff
             # entre `session_state` y DB para mostrar un panel de
-            # "Cambios pendientes" + botón único de aplicación.
+            # "Cambios sin guardar" + botón único para guardarlos.
             #
             # Set de prefijos de keys que monitoreamos.
             _BATCH_PREFIXES = ("virtual_", "rec_mat_")
@@ -1001,10 +897,7 @@ with tab_dictados:
                         if _dd is None:
                             continue
                         _new_lbl = st.session_state[_k]
-                        _curr_lbl = (
-                            "Heredar" if _dd.virtual is None
-                            else ("Virtual" if _dd.virtual else "Presencial")
-                        )
+                        _curr_lbl = virt_label(_dd.virtual)
                         if _new_lbl != _curr_lbl:
                             pendientes.append({
                                 "tipo": "virtual",
@@ -1023,10 +916,7 @@ with tab_dictados:
                         _m = mat_map.get(_mc)
                         if _m is None:
                             continue
-                        _curr_lbl = (
-                            "Según Carrera" if _m.dicta_recursado is None
-                            else ("Sí" if _m.dicta_recursado else "No")
-                        )
+                        _curr_lbl = rec_label(_m.dicta_recursado)
                         _new_lbl = st.session_state[_k]
                         if _new_lbl != _curr_lbl:
                             pendientes.append({
@@ -1055,18 +945,20 @@ with tab_dictados:
                 return _dedup
 
             _pendientes = _detectar_pendientes()
-            # Persistir conteo para guard del próximo render (Recalcular
-            # / Crear Dictados leen este flag al inicio del flujo).
+            # Persistir conteo para guard del próximo render ("Crear
+            # dictados" lee este flag al inicio del flujo).
             st.session_state["dict_pending_count"] = len(_pendientes)
             if _pendientes:
                 with st.container(border=True):
                     st.markdown(
-                        f"### ⏳ Cambios pendientes ({len(_pendientes)})"
+                        f"### ⏳ Cambios sin guardar ({len(_pendientes)})"
                     )
                     st.caption(
-                        "Los toggles **no se aplican al instante**: "
+                        "Los selectores de **Recursado de la materia (todos "
+                        "los ciclos)** y **Modalidad en este ciclo** **no se "
+                        "guardan al instante**: "
                         "se acumulan acá hasta que apretes "
-                        "**💾 Aplicar cambios**. Esto evita que Streamlit "
+                        "**💾 Guardar**. Esto evita que Streamlit "
                         "pierda cambios cuando hacés clicks rápidos "
                         "consecutivos (cada cambio dispararía un rerun "
                         "que interrumpe el commit anterior)."
@@ -1074,11 +966,11 @@ with tab_dictados:
                     _rows_pend = []
                     for p in _pendientes:
                         if p["tipo"] == "recursado":
-                            _attr_lbl = "Recursado"
+                            _attr_lbl = "Recursado de la materia (todos los ciclos)"
                             _act = str(p["actual"])
                             _new = str(p["nuevo"])
                         else:
-                            _attr_lbl = "Virtual"
+                            _attr_lbl = "Modalidad en este ciclo"
                             # `actual` y `nuevo` son labels del selectbox
                             # de 3 estados (Heredar / Virtual / Presencial).
                             _act = str(p["actual"])
@@ -1100,7 +992,7 @@ with tab_dictados:
                     _ap1, _ap2, _ap3 = st.columns([1.4, 1.4, 4])
                     with _ap1:
                         if st.button(
-                            f"💾 Aplicar {len(_pendientes)} cambio(s)",
+                            f"💾 Guardar {len(_pendientes)} cambio(s)",
                             type="primary",
                             key="btn_apply_batch_pending",
                         ):
@@ -1113,25 +1005,13 @@ with tab_dictados:
                                             # `nuevo` es label del
                                             # selectbox: 3 estados →
                                             # Optional[bool].
-                                            _new_v = (
-                                                None if p["nuevo"] == "Heredar"
-                                                else (
-                                                    True if p["nuevo"] == "Virtual"
-                                                    else False
-                                                )
-                                            )
+                                            _new_v = virt_valor(p["nuevo"])
                                             update_dictado(
                                                 _ds, p["dictado_id"],
                                                 virtual=_new_v,
                                             )
                                         elif p["tipo"] == "recursado":
-                                            _new_val = (
-                                                None if p["nuevo"] == "Según Carrera"
-                                                else (
-                                                    True if p["nuevo"] == "Sí"
-                                                    else False
-                                                )
-                                            )
+                                            _new_val = rec_valor(p["nuevo"])
                                             _m_db = _ds.get(
                                                 MateriaDB,
                                                 p["materia_codigo"],
@@ -1151,7 +1031,7 @@ with tab_dictados:
                             # del session_state (por las dudas) con DB.
                             for p in _pendientes:
                                 st.session_state.pop(p["key"], None)
-                            st.session_state["dict_resync_pending"] = True
+                                _ciclos_base.pop(p["key"], None)
                             if _fail:
                                 st.error(
                                     f"{_ok} aplicados, {len(_fail)} con "
@@ -1164,7 +1044,7 @@ with tab_dictados:
                             st.rerun()
                     with _ap2:
                         if st.button(
-                            "🚫 Descartar cambios",
+                            "↩️ Descartar",
                             key="btn_discard_batch_pending",
                             help=(
                                 "Limpia el session_state de los widgets "
@@ -1174,6 +1054,7 @@ with tab_dictados:
                         ):
                             for p in _pendientes:
                                 st.session_state.pop(p["key"], None)
+                                _ciclos_base.pop(p["key"], None)
                             st.toast("Cambios descartados.")
                             st.rerun()
 
@@ -1259,217 +1140,254 @@ with tab_dictados:
                 # `carreras_label` para mostrar las carreras.
                 otras = item.get("otras", [])
 
-                col_info, col_meta, col_rec, col_activo, col_virtual = st.columns(
-                    [4, 1.6, 1.4, 1, 1]
-                )
-
                 # Detectar diff session_state vs DB para mostrar
-                # marca de "pendiente" en el badge. Los toggles son
-                # batch: NO commitean al instante; sólo escriben a
+                # marca de "sin guardar" en el estado. Los selectores son
+                # batch: NO guardan al instante; sólo escriben a
                 # session_state. Streamlit interrumpe reruns cuando el
                 # usuario hace clicks rápidos en sucesión, lo que puede
                 # cancelar commits intermedios y hacer "perder" cambios.
                 # El batch evita eso porque hay una única transacción al
-                # apretar "Aplicar cambios" abajo.
+                # apretar "Guardar" abajo.
                 _virtual_key = (
                     f"virtual_{key_ns}_{carrera_cod}_{d.id}"
                     if d is not None else ""
                 )
                 _rec_key = f"rec_mat_{key_ns}_{carrera_cod}_{mat.codigo}"
+                # Dejar cada control con el valor de la base ANTES de
+                # crearlo (si ya existía, la pre-pasada de arriba lo
+                # concilió). Sin `index=`: el valor sale de session_state.
+                reconciliar_widget(
+                    st.session_state, _ciclos_base, _rec_key,
+                    rec_label(mat.dicta_recursado),
+                )
+                if d is not None:
+                    reconciliar_widget(
+                        st.session_state, _ciclos_base, _virtual_key,
+                        virt_label(d.virtual),
+                    )
                 _has_pending = False
                 if d is not None and _virtual_key in st.session_state:
-                    _curr_v_lbl = (
-                        "Heredar" if d.virtual is None
-                        else ("Virtual" if d.virtual else "Presencial")
-                    )
-                    if st.session_state[_virtual_key] != _curr_v_lbl:
+                    if st.session_state[_virtual_key] != virt_label(d.virtual):
                         _has_pending = True
                 if _rec_key in st.session_state:
-                    _curr_lbl = (
-                        "Según Carrera" if mat.dicta_recursado is None
-                        else ("Sí" if mat.dicta_recursado else "No")
-                    )
-                    if st.session_state[_rec_key] != _curr_lbl:
+                    if st.session_state[_rec_key] != rec_label(mat.dicta_recursado):
                         _has_pending = True
 
-                with col_info:
-                    # Estado tag
-                    if d is None:
-                        _badge = "🔘 Sin dictado"
-                    else:
-                        _badge = "🟢 Con dictado"
-                    # Modalidad efectiva a nivel dictado (resuelve
-                    # override si lo hay, si no hereda de la materia).
-                    if d is not None:
-                        _dict_virtual = (
-                            d.virtual if d.virtual is not None
-                            else mat.virtual
-                        )
-                    else:
-                        _dict_virtual = mat.virtual
-                    _virt = " · 🌐 virtual" if _dict_virtual else ""
-                    _opt = " · 📘 optativa" if pe.optativa else ""
-                    _anu = " · 📅 anual" if mat.periodo == "anual" else ""
-                    _pend_marker = (
-                        " · <span style='color:#f0ad4e'>⏳ pendiente</span>"
-                        if _has_pending else ""
-                    )
-                    st.markdown(
-                        f"**{mat.codigo}** — {mat.nombre}  \n"
-                        f"<span style='color:#888;font-size:0.85em'>"
-                        f"{_badge}{_virt}{_opt}{_anu}{_pend_marker}"
-                        f"</span>",
-                        unsafe_allow_html=True,
-                    )
-                    if carreras_label:
-                        # Caso comunes: muestro las carreras donde aparece.
-                        st.caption(f"🎓 {carreras_label}")
-                    else:
-                        # Caso exclusivas: la materia no se comparte; las
-                        # comunes ya quedan filtradas a su propio expander.
-                        if d is None:
-                            _sm_razon = skipped_razones.get(mat.codigo, "")
-                            if _sm_razon:
-                                st.caption(_sm_razon)
+                # Excepciones 🔶: lo del ciclo que se aparta del catálogo.
+                _exc_rec = d is not None and mat.codigo in _exc_rec_codes
+                _exc_mod = (
+                    excepcion_modalidad(d.virtual, mat.virtual)
+                    if d is not None else None
+                )
+                _estado = estado_resumen(
+                    d is not None,
+                    exc_recursado=_exc_rec, exc_modalidad=bool(_exc_mod),
+                )
+                if _has_pending:
+                    _estado += " · ⏳ sin guardar"
 
-                with col_meta:
-                    _anio = f"{pe.anio_plan}°" if pe.anio_plan else "—"
-                    _cuatri = pe.cuatrimestre_plan or "—"
-                    st.caption(
-                        f"Año: **{_anio}** · Cuatri: **{_cuatri}**  \n"
-                        f"h/sem: {mat.horas_semanales or '—'}"
-                    )
+                _opt = " · 📘 optativa" if pe.optativa else ""
+                _anu = " · 📅 anual" if mat.periodo == "anual" else ""
+                _anio = f"{pe.anio_plan}°" if pe.anio_plan else "—"
+                _cuatri = pe.cuatrimestre_plan or "—"
+                _mod_mat = "🌐 virtual" if mat.virtual else "presencial"
+                _gris = "color:#888;font-size:0.8em"
 
-                # Override de dicta_recursado por materia (3 estados).
-                # Sin commit aquí: el valor queda en session_state[_rec_key]
-                # y se aplica desde el botón "Aplicar cambios" abajo.
-                with col_rec:
-                    _rec_options = ["Según Carrera", "Sí", "No"]
-                    _curr_idx = (
-                        0 if mat.dicta_recursado is None
-                        else (1 if mat.dicta_recursado else 2)
-                    )
-                    st.selectbox(
-                        "Recursado",
-                        options=_rec_options,
-                        index=_curr_idx,
-                        key=_rec_key,
-                        label_visibility="visible",
-                    )
-
-                if d is not None:
-                    # `col_activo` se re-usa como accion "🗑️ Borrar
-                    # dictado". Semantica nueva: el dictado existe → se
-                    # dicta. Para desactivar hay que borrarlo (queda como
-                    # divergencia si la regla dice que deberia existir).
-                    with col_activo:
-                        # Spacer del alto de la label de los selectboxes
-                        # vecinos para que el botón quede alineado con
-                        # el input (no con la label).
+                with st.container(border=True):
+                    _h1, _h2 = st.columns([5, 3])
+                    with _h1:
                         st.markdown(
-                            "<div style='height:1.75em'></div>",
+                            f"**{mat.codigo}** — {mat.nombre}"
+                            f"<span style='color:#888'>{_opt}{_anu}</span>",
                             unsafe_allow_html=True,
                         )
-                        if st.button(
-                            "🗑️ Borrar",
-                            key=(
-                                f"btn_borrar_{key_ns}_{carrera_cod}_{d.id}"
-                            ),
-                            help=(
-                                "Borra el dictado del ciclo. Si la regla "
-                                "dice que la materia debería dictarse "
-                                "quedará como divergencia (aparecerá en "
-                                "el panel arriba)."
-                            ),
-                            use_container_width=True,
-                        ):
-                            with next(get_session()) as _bs:
-                                borrar_dictado_de_ciclo(
-                                    _bs, sel_ciclo_dict, d.id,
-                                )
-                            st.session_state["dict_resync_pending"] = True
-                            st.toast(f"🗑️ Dictado borrado: {mat.codigo}")
-                            st.rerun()
-                    # Toggle Virtual: 3 estados (heredar / si / no) porque
-                    # ahora `DictadoDB.virtual` es Optional[bool].
-                    with col_virtual:
-                        _vir_options = ["Heredar", "Virtual", "Presencial"]
-                        _curr_v_idx = (
-                            0 if d.virtual is None
-                            else (1 if d.virtual else 2)
-                        )
-                        st.selectbox(
-                            "Virtual",
-                            options=_vir_options,
-                            index=_curr_v_idx,
-                            key=_virtual_key,
-                            label_visibility="visible",
-                            help=(
-                                "Heredar: usa el flag de la materia. "
-                                "Virtual: fuerza a virtual sólo en este "
-                                "ciclo. Presencial: fuerza a presencial "
-                                "aunque la materia sea virtual."
-                            ),
-                        )
-                else:
-                    # Materia del plan sin dictado. Puede ser porque:
-                    # - la regla la autoriza pero todavía no se creó
-                    #   (aparece en panel de divergencias → to_create), o
-                    # - la regla dice omitirla (no aparece en
-                    #   divergencias). En ese caso ofrecemos crear
-                    #   excepcionalmente desde acá; el dictado creado
-                    #   aparecerá en `rule_says_skip_but_exists` del
-                    #   panel para que quede trazado como excepción.
-                    with col_activo:
-                        # Spacer para alinear el botón con el selectbox
-                        # de `col_rec` (que tiene label visible).
+                    with _h2:
                         st.markdown(
-                            "<div style='height:1.75em'></div>",
+                            f"<div style='text-align:right'>{_estado}</div>",
                             unsafe_allow_html=True,
                         )
-                        if st.button(
-                            "✅ Crear",
-                            key=(
-                                f"btn_crear_excep_{key_ns}_{carrera_cod}"
-                                f"_{mat.codigo}"
-                            ),
-                            help=(
-                                "Crear dictado excepcional en el ciclo. "
-                                "Si la regla actual dice omitirla, "
-                                "aparecerá en el panel de divergencias "
-                                "como 'existe pero la regla dice que no'."
-                            ),
-                            use_container_width=True,
-                        ):
-                            from src.services.change_log_service import (
-                                change_context,
+                    _cat, _cic = st.columns([1, 1.25])
+
+                    # ---- 📚 Catálogo de la materia (vale para todos los ciclos)
+                    with _cat:
+                        with st.container(border=True):
+                            st.markdown(
+                                f"<span style='{_gris}'>📚 CATÁLOGO DE LA "
+                                "MATERIA · todos los ciclos</span>",
+                                unsafe_allow_html=True,
                             )
-                            with next(get_session()) as _cs:
-                                with change_context(
-                                    origin="ui:ciclos",
-                                    reason=(
-                                        f"Crear dictado excepcional "
-                                        f"({mat.codigo}) desde grilla "
-                                        f"del ciclo {sel_ciclo_dict}"
-                                    ),
-                                ):
-                                    _created = create_dictado_for_materia(
-                                        _cs, sel_ciclo_dict, mat.codigo,
+                            _linea = (
+                                f"Año <b>{_anio}</b> · <b>{_cuatri}</b> · "
+                                f"<b>{mat.horas_semanales or '—'}</b> h/sem · "
+                                f"{_mod_mat}"
+                            )
+                            if carreras_label:
+                                _linea += f" · 🎓 {carreras_label}"
+                            st.markdown(
+                                f"<span style='font-size:0.9em'>{_linea}</span>",
+                                unsafe_allow_html=True,
+                            )
+                            # Recursado de la materia (3 estados). Sin guardar
+                            # acá: el valor queda en session_state[_rec_key]
+                            # y se guarda desde el botón "Guardar" abajo.
+                            st.selectbox(
+                                "Recursado",
+                                options=REC_OPCIONES,
+                                key=_rec_key,
+                                help=(
+                                    "¿Se dicta también en el cuatrimestre que "
+                                    "no le corresponde? Dato de la MATERIA: "
+                                    "vale para todos los ciclos. Como la "
+                                    "carrera: lo decide la carrera. Sí / No: "
+                                    "lo fuerza para esta materia. Se guarda "
+                                    "con 💾 Guardar y no crea ni borra "
+                                    "dictados de este ciclo."
+                                ),
+                            )
+
+                    # ---- 📆 En este ciclo (vale sólo para este ciclo)
+                    with _cic:
+                        with st.container(border=True):
+                            st.markdown(
+                                f"<span style='{_gris}'>📆 EN ESTE CICLO · "
+                                f"{sel_ciclo_dict}</span>",
+                                unsafe_allow_html=True,
+                            )
+                            _bandas = []
+                            if _exc_rec:
+                                _bandas.append(EXCEPCION_RECURSADO)
+                            if _exc_mod:
+                                _bandas.append(_exc_mod)
+                            for _b in _bandas:
+                                st.markdown(
+                                    "<div style='background:#fff4e5;"
+                                    "border-left:4px solid #f0a030;"
+                                    "padding:3px 8px;border-radius:4px;"
+                                    "color:#7a4a00;font-size:0.85em;"
+                                    "margin-bottom:4px'>🔶 <b>Excepción:</b> "
+                                    f"{_b}</div>",
+                                    unsafe_allow_html=True,
+                                )
+
+                            if d is not None:
+                                if not _bandas:
+                                    st.markdown(
+                                        "<span style='font-size:0.9em'>Se "
+                                        "dicta en este ciclo.</span>",
+                                        unsafe_allow_html=True,
                                     )
-                            if _created is not None:
-                                st.session_state["dict_resync_pending"] = True
-                                st.toast(
-                                    f"✅ Dictado creado: {mat.codigo}"
-                                )
-                                st.rerun()
+                                _m1, _m2 = st.columns([1.2, 1])
+                                with _m1:
+                                    st.selectbox(
+                                        "Modalidad",
+                                        options=VIRT_OPCIONES,
+                                        key=_virtual_key,
+                                        help=(
+                                            "Dato de ESTE CICLO. Como la "
+                                            "materia: usa la modalidad de la "
+                                            "materia. Virtual / Presencial: la "
+                                            "fuerza sólo en este ciclo (queda "
+                                            "marcado como 🔶 excepción). Se "
+                                            "guarda con 💾 Guardar."
+                                        ),
+                                    )
+                                with _m2:
+                                    # Spacer del alto de la label del selector
+                                    # vecino para alinear el botón.
+                                    st.markdown(
+                                        "<div style='height:1.7em'></div>",
+                                        unsafe_allow_html=True,
+                                    )
+                                    if st.button(
+                                        "🗑️ Borrar dictado",
+                                        key=(
+                                            f"btn_borrar_{key_ns}_"
+                                            f"{carrera_cod}_{d.id}"
+                                        ),
+                                        help=(
+                                            "Borra el dictado de este ciclo. "
+                                            "Si la materia debería dictarse, "
+                                            "vuelve a aparecer como faltante "
+                                            "en el panel de arriba."
+                                        ),
+                                        use_container_width=True,
+                                    ):
+                                        with next(get_session()) as _bs:
+                                            borrar_dictado_de_ciclo(
+                                                _bs, sel_ciclo_dict, d.id,
+                                            )
+                                        st.session_state["dict_resync_pending"] = True
+                                        st.toast(f"🗑️ Dictado borrado: {mat.codigo}")
+                                        st.rerun()
                             else:
-                                st.error(
-                                    "No se pudo crear el dictado. "
-                                    "Verificá que la materia esté en el "
-                                    "plan asignado al ciclo."
+                                # Materia del plan sin dictado. Puede ser
+                                # que Recursado diga que se dicta (falta
+                                # crearlo) o que diga que no (crearlo es una
+                                # excepción, y queda marcada 🔶).
+                                _corresponde = mat.codigo in _to_create_codes
+                                _sm_razon = skipped_razones.get(mat.codigo, "")
+                                st.markdown(
+                                    "<span style='font-size:0.9em'>"
+                                    + (
+                                        "Todavía no existe el dictado."
+                                        if _corresponde else
+                                        "Según Recursado no se dicta en este "
+                                        "cuatrimestre."
+                                    ) + "</span>",
+                                    unsafe_allow_html=True,
                                 )
-                    with col_virtual:
-                        st.caption("—")
+                                if _sm_razon and not carreras_label:
+                                    st.caption(_sm_razon)
+                                if st.button(
+                                    "✅ Crear dictado" if _corresponde
+                                    else "🔶 Crear como excepción",
+                                    key=(
+                                        f"btn_crear_excep_{key_ns}_"
+                                        f"{carrera_cod}_{mat.codigo}"
+                                    ),
+                                    type="primary" if _corresponde else "secondary",
+                                    help=(
+                                        f"Crea el dictado de esta materia en "
+                                        f"{sel_ciclo_dict}." if _corresponde else
+                                        "Crea el dictado aunque Recursado diga "
+                                        "que no se dicta en este cuatrimestre: "
+                                        "queda marcado como 🔶 excepción."
+                                    ),
+                                    use_container_width=True,
+                                ):
+                                    from src.services.change_log_service import (
+                                        change_context,
+                                    )
+                                    with next(get_session()) as _cs:
+                                        with change_context(
+                                            origin="ui:ciclos",
+                                            reason=(
+                                                f"Crear dictado "
+                                                f"{'' if _corresponde else 'como excepción '}"
+                                                f"({mat.codigo}) desde la "
+                                                f"grilla del ciclo "
+                                                f"{sel_ciclo_dict}"
+                                            ),
+                                        ):
+                                            _created = create_dictado_for_materia(
+                                                _cs, sel_ciclo_dict, mat.codigo,
+                                            )
+                                    if _created is not None:
+                                        st.session_state["dict_resync_pending"] = True
+                                        st.toast(
+                                            f"✅ Dictado creado: {mat.codigo}"
+                                            if _corresponde else
+                                            f"🔶 {mat.codigo}: creado como "
+                                            "excepción (Recursado dice que no "
+                                            "se dicta en este cuatrimestre)."
+                                        )
+                                        st.rerun()
+                                    else:
+                                        st.error(
+                                            "No se pudo crear el dictado. "
+                                            "Verificá que la materia esté en "
+                                            "el plan asignado al ciclo."
+                                        )
 
             for carrera_cod in sorted(items_by_carrera.keys()):
                 carrera_nombre = carrera_nombres.get(carrera_cod, carrera_cod)
@@ -1490,7 +1408,7 @@ with tab_dictados:
                 elif _force_state is False:
                     _expanded = False
                 else:
-                    _expanded = True
+                    _expanded = False
                 with st.expander(_hdr, expanded=_expanded):
                     # =================================================
                     # Configuración de la carrera (editable inline)
@@ -1501,18 +1419,29 @@ with tab_dictados:
                             st.markdown("**⚙️ Configuración**")
                             _cc1, _cc2 = st.columns(2)
                             with _cc1:
+                                # Este control escribe al instante cuando
+                                # difiere de la base: se concilia antes de
+                                # crearlo para que muestre la base y un
+                                # valor viejo no la pise.
+                                _tk = f"cfg_carr_rec_{carrera_cod}"
+                                reconciliar_widget(
+                                    st.session_state, _ciclos_base, _tk,
+                                    _carr.dicta_recursado,
+                                )
                                 _new_rec = st.toggle(
-                                    "Carrera dicta recursado",
-                                    value=_carr.dicta_recursado,
-                                    key=f"cfg_carr_rec_{carrera_cod}",
+                                    "🎓 La carrera dicta recursado",
+                                    key=_tk,
                                     help=(
-                                        "Si está activo, todas las materias "
-                                        "(obligatorias o de cuatri opuesto) se "
-                                        "crean activas por defecto. Si está "
-                                        "apagado, las del cuatri opuesto a este "
-                                        "ciclo se crean inactivas (salvo que "
-                                        "la materia tenga marcado un "
-                                        "recursado propio que prevalezca)."
+                                        "Atributo de la CARRERA: vale para "
+                                        "todos los ciclos y se guarda al "
+                                        "instante. Si está activo, se crean "
+                                        "los dictados de todas sus materias "
+                                        "(también las del cuatri opuesto). Si "
+                                        "está apagado, las del cuatri opuesto "
+                                        "al del ciclo no se crean (salvo las "
+                                        "compartidas con otras carreras, o "
+                                        "las que tengan marcado un recursado "
+                                        "propio, que prevalece)."
                                     ),
                                 )
                                 if _new_rec != _carr.dicta_recursado:
@@ -1523,10 +1452,11 @@ with tab_dictados:
                                             _ds.add(_c_db)
                                             _ds.commit()
                                     st.toast(
-                                        f"{carrera_cod}: dicta_recursado = "
-                                        f"{'Sí' if _new_rec else 'No'}. "
-                                        "Apretá 🔄 Recalcular arriba para alinear "
-                                        "dictados existentes."
+                                        f"{carrera_cod}: La carrera dicta "
+                                        f"recursado = {'Sí' if _new_rec else 'No'} "
+                                        "(todos los ciclos). Mirá el panel de "
+                                        "arriba: ahí se ve qué dictados "
+                                        "faltan o son excepciones."
                                     )
                                     st.rerun()
                             with _cc2:
@@ -1534,21 +1464,27 @@ with tab_dictados:
                                 _curr_pv_id = _current_pv_by_carrera.get(carrera_cod)
                                 if len(_avail) > 1:
                                     _pv_options = {pv.id: pv.nombre for pv in _avail}
-                                    _pv_idx = (
-                                        list(_pv_options.keys()).index(_curr_pv_id)
-                                        if _curr_pv_id in _pv_options else 0
-                                    )
+                                    # Igual que el interruptor: se concilia
+                                    # antes de crearlo (un valor viejo
+                                    # dispararía un cambio de plan, con
+                                    # borrado de huérfanos).
+                                    _pk = f"cfg_carr_pv_{carrera_cod}"
+                                    if _curr_pv_id in _pv_options:
+                                        reconciliar_widget(
+                                            st.session_state, _ciclos_base,
+                                            _pk, _curr_pv_id,
+                                        )
                                     _new_pv = st.selectbox(
                                         "Plan asignado al ciclo",
                                         options=list(_pv_options.keys()),
-                                        index=_pv_idx,
                                         format_func=lambda x: _pv_options[x],
-                                        key=f"cfg_carr_pv_{carrera_cod}",
+                                        key=_pk,
                                         help=(
                                             "Cambiar la versión del plan asignada "
                                             "a esta carrera en este ciclo. Las "
                                             "materias del plan nuevo pueden diferir; "
-                                            "tocá 🔄 Recalcular después para alinear."
+                                            "el panel de arriba muestra qué dictados "
+                                            "faltan o sobran."
                                         ),
                                     )
                                     if _curr_pv_id and _new_pv != _curr_pv_id:
@@ -1560,7 +1496,8 @@ with tab_dictados:
                                         if _ok:
                                             st.toast(
                                                 f"Plan de {carrera_cod} cambiado. "
-                                                "Apretá 🔄 Recalcular arriba."
+                                                "El panel de arriba muestra qué dictados "
+                                                "faltan o sobran."
                                             )
                                             st.rerun()
                                 elif _avail:
@@ -1683,7 +1620,7 @@ with tab_dictados:
                 elif _force_state is False:
                     _expanded_com = False
                 else:
-                    _expanded_com = True
+                    _expanded_com = False
 
                 with st.expander(_hdr_com, expanded=_expanded_com):
                     st.caption(
@@ -1752,5 +1689,5 @@ with tab_dictados:
 
             # Nota: ya no hay batch save. Los toggles Activo/Virtual
             # se persisten on-change. El toggle Activo además registra
-            # un override manual que sobrevive a "Recalcular según
+            # un override manual que sobrevive a "Crear dictados según
             # reglas" (salvo que se active "Pisar overrides").
