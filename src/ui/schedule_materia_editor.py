@@ -955,11 +955,14 @@ def render_schedule_materia_detail(
 # =============================================================================
 
 AYUDA_CANTIDAD_COMISIONES = (
-    "Cantidad de comisiones. No puede ser menor que las que ya existen: "
-    "para cerrar una comisión usá 'Eliminar comisión' en el editor del plan "
-    "(Cursada), que además reparte de nuevo los pesos. Subir el valor "
-    "agrega opciones a la columna Comisión de la tabla; 'Reasignar "
-    "comisiones' redistribuye las clases entre todas las existentes."
+    "Cantidad de comisiones del cronograma: no puede ser menor que las que "
+    "ya existen. Para cerrar una comisión, pasá todas sus clases a otras "
+    "desde la columna Comisión de la tabla y guardá; no uses 'Reasignar "
+    "comisiones', que reparte entre todas las existentes y le volvería a dar "
+    "clases a la vacía. Una comisión sin clases queda en el cronograma, pero "
+    "el plan sólo crea las comisiones con clases. 'Eliminar comisión' del "
+    "editor del plan borra la del plan, no la del cronograma. Subir el valor "
+    "agrega opciones a la columna Comisión."
 )
 
 

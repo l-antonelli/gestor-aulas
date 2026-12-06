@@ -287,10 +287,21 @@ class TestCampoComisionesNoBajaDeLasExistentes:
         st["k"] = 5
         assert _ncom_a_mostrar(st, "k", 2, minimo=2) == 5
 
-    def test_la_ayuda_explica_como_cerrar_una_comision(self):
-        from src.ui.schedule_materia_editor import AYUDA_CANTIDAD_COMISIONES
-        assert "cerrar" in AYUDA_CANTIDAD_COMISIONES.lower()
-        assert "Eliminar comisión" in AYUDA_CANTIDAD_COMISIONES
+    def test_la_ayuda_explica_como_cerrar_una_comision_del_cronograma(self):
+        """N1 (D-052): cerrar una comisión del cronograma es pasar sus clases a
+        otras en la tabla y NO usar Reasignar (volvería a llenar la vacía); el
+        "Eliminar comisión" del plan borra la del plan, no la del cronograma."""
+        from src.ui.schedule_materia_editor import AYUDA_CANTIDAD_COMISIONES as t
+        assert "pasá todas sus clases" in t
+        assert "columna Comisión" in t
+        assert "no uses 'Reasignar comisiones'" in t
+        assert "el plan sólo crea" in t and "con clases" in t
+
+    def test_la_ayuda_no_manda_a_eliminar_la_comision_del_plan(self):
+        from src.ui.schedule_materia_editor import AYUDA_CANTIDAD_COMISIONES as t
+        # puede nombrarlo para aclarar que NO es lo que cierra la del cronograma
+        assert "borra la del plan" in t
+        assert "usá 'Eliminar comisión'" not in t
 
 
 # --------------------------------------------------------------------------
