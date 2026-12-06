@@ -1700,6 +1700,10 @@ def _seed_default_sede_if_empty(conn):
 # marca persiste entre reruns y sesiones. Es por URL (no un booleano) para
 # que cambiar de base —tests, scripts— vuelva a migrar.
 _bases_migradas: set[str] = set()
+# Bases cuyo respaldo previo a migrar falló en este proceso. Los reruns de
+# Streamlit repiten el aviso sin volver a copiar (65 MB); se reintenta al
+# reiniciar la app.
+_respaldos_fallidos: dict = {}
 _init_lock = threading.Lock()
 
 
@@ -1708,6 +1712,7 @@ def reset_init_state() -> None:
     (equivale a un arranque nuevo de la app). Para tests."""
     with _init_lock:
         _bases_migradas.clear()
+        _respaldos_fallidos.clear()
 
 
 def init_db(force: bool = False):
@@ -1716,6 +1721,9 @@ def init_db(force: bool = False):
     Las páginas lo llaman en cada rerun; sólo la primera llamada sobre una
     base hace trabajo. Si la migración falla la base no queda marcada y la
     próxima llamada reintenta. ``force=True`` migra aunque ya se haya hecho.
+    Si el respaldo previo falla, no migra: en una página de Streamlit muestra
+    el aviso y corta la página; en otro contexto levanta ``RespaldoError``. En
+    ambos casos no vuelve a copiar hasta que se reinicie la app.
     Antes de migrar una base existente con una versión nueva de la app hace
     una copia de seguridad (``respaldo.py``).
     """
@@ -1735,7 +1743,17 @@ def init_db(force: bool = False):
         # ANTES de tocarla; si la copia falla, levanta RespaldoError y no
         # migra (la base no queda marcada: la próxima llamada reintenta).
         version = respaldo.version_de_la_app()
-        respaldo.respaldar_antes_de_migrar(engine, version)
+        if not force and clave in _respaldos_fallidos:
+            fallo = _respaldos_fallidos[clave]
+            respaldo.mostrar_en_streamlit_y_cortar(fallo)
+            raise fallo
+        try:
+            respaldo.respaldar_antes_de_migrar(engine, version)
+        except respaldo.RespaldoError as e:
+            _respaldos_fallidos[clave] = e
+            respaldo.mostrar_en_streamlit_y_cortar(e)
+            raise
+        _respaldos_fallidos.pop(clave, None)
         SQLModel.metadata.create_all(engine)
         _run_migrations(engine)
         respaldo.marcar_version(engine, version)
