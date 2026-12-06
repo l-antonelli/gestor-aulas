@@ -196,19 +196,20 @@ class TestAtributosPorCodigo:
 
 
 class TestAvisoCuandoSePierdeConfiguracion:
-    def test_avisa_si_desaparece_una_comision_con_configuracion(
+    def test_avisa_si_desaparece_una_comision_con_carrera_o_descripcion(
         self, session, sched, dos_con_atributos,
     ):
         _, prev = _reimportar(session, sched, [_fila(codigo=1)])
         avisos = [w for w in prev.warnings if "Tarde" in w]
         assert len(avisos) == 1
         assert MAT in avisos[0] and "2" in avisos[0]
+        assert "carrera" in avisos[0] and "descripción" in avisos[0]
 
-    def test_no_avisa_si_la_comision_que_desaparece_estaba_en_valores_por_defecto(
-        self, session, sched,
-    ):
-        _comision(session, sched, 1, "A", cupo=30, coef=0.5)
-        _comision(session, sched, 2, "B", cupo=30, coef=0.5, dia="Martes")
+    def test_no_avisa_por_cupo_ni_peso_solamente(self, session, sched):
+        # el peso 1.0 del cronograma y un cupo distinto no son "configuración":
+        # avisar por eso salta casi siempre (ronda 2, T2-B)
+        _comision(session, sched, 1, "A", cupo=30, coef=1.0)
+        _comision(session, sched, 2, "B", cupo=99, coef=1.0, dia="Martes")
         _, prev = _reimportar(session, sched, [_fila(codigo=1, nombre="A")])
         assert not [w for w in prev.warnings if "configuración" in w]
 
@@ -221,47 +222,87 @@ class TestAvisoCuandoSePierdeConfiguracion:
         assert not [w for w in prev.warnings if "configuración" in w]
 
 
-class TestRechazaCodigosRepetidosTrasReimportar:
-    """Revisión R1 (D-041): si tras reimportar dos comisiones de una materia
-    quedarían con el mismo número, se rechaza el archivo con un mensaje claro
-    y no se cambia nada. Caso del revisor: "Tarde" declara el código 2 y
-    "Noche", sin código, recuperaría el 2 que tenía."""
+class TestAvisoCuandoLaConfiguracionPasaAOtroNombre:
+    """Ronda 2, T2-A: si una configuración se entrega por código a una comisión
+    con OTRO nombre, se dice."""
+
+    def test_avisa_que_la_carrera_de_manana_paso_a_noche_por_el_codigo_1(
+        self, session, sched, dos_con_atributos,
+    ):
+        _, prev = _reimportar(session, sched, [
+            _fila(codigo=1, nombre="Noche"),
+            _fila(codigo=2, nombre="Tarde", dia="Martes"),
+        ])
+        avisos = [w for w in prev.warnings if "pasó a" in w]
+        assert len(avisos) == 1
+        assert "Mañana" in avisos[0] and "Noche" in avisos[0]
+        assert "código 1" in avisos[0]
+
+    def test_no_avisa_si_el_nombre_coincide(self, session, sched, dos_con_atributos):
+        _, prev = _reimportar(session, sched, [
+            _fila(codigo=1, nombre="Mañana"),
+            _fila(codigo=2, nombre="Tarde", dia="Martes"),
+        ])
+        assert not [w for w in prev.warnings if "pasó a" in w]
+
+    def test_no_avisa_si_la_configuracion_era_solo_cupo_y_peso(self, session, sched):
+        _comision(session, sched, 1, "A", cupo=99, coef=1.0)
+        _, prev = _reimportar(session, sched, [_fila(codigo=1, nombre="Otra")])
+        assert not [w for w in prev.warnings if "pasó a" in w]
+
+
+class TestComisionSinCodigoNoRecuperaUnNumeroDeclaradoPorOtra:
+    """Revisión R1, forma nueva (ronda 2): una comisión sin código no recupera
+    el número que tenía si el archivo se lo declara a otra: se autoderiva. Y
+    ninguna comisión del archivo se descarta por el orden de las filas."""
 
     @pytest.fixture
     def con_noche(self, session, sched):
         _comision(session, sched, 1, "Mañana", cupo=70, coef=0.5)
-        _comision(session, sched, 2, "Noche", cupo=71, coef=0.5, dia="Martes")
+        _comision(session, sched, 2, "Noche", cupo=71, coef=0.5, dia="Martes",
+                  desc="aula del fondo")
 
-    def _filas_conflictivas(self):
-        return [
-            _fila(codigo=1, nombre="Mañana"),
-            _fila(codigo=2, nombre="Tarde", dia="Miércoles"),
-            _fila(nombre="Noche", dia="Martes"),          # sin código
-        ]
-
-    def test_rechaza_el_archivo_con_un_mensaje_claro(self, session, sched, con_noche):
-        with pytest.raises(ValueError) as exc:
-            crear_shadow_import(session, sched.id, _excel(self._filas_conflictivas()))
-        msg = str(exc.value)
-        assert MAT in msg and "código 2" in msg
-        assert "Tarde" in msg and "Noche" in msg
-        assert "codigo_comision" in msg
-
-    def test_no_cambia_nada_ni_deja_una_vista_previa_a_medias(
-        self, session, sched, con_noche,
-    ):
-        with pytest.raises(ValueError):
-            crear_shadow_import(session, sched.id, _excel(self._filas_conflictivas()))
-        session.expire_all()
-        scheds = session.exec(select(ScheduleDB)).all()
-        assert [s.id for s in scheds] == [sched.id]
-        coms = session.exec(
+    def _entradas(self, session, sched, nombre):
+        c = session.exec(
             select(ComisionDB).where(ComisionDB.schedule_id == sched.id)
-            .order_by(ComisionDB.numero)  # type: ignore[arg-type]
-        ).all()
-        assert [(c.numero, c.nombre, c.cupo) for c in coms] == [
-            (1, "Mañana", 70), (2, "Noche", 71),
-        ]
+            .where(ComisionDB.nombre == nombre)
+        ).one()
+        return c, len(session.exec(
+            select(ScheduleEntryDB).where(ScheduleEntryDB.comision_id == c.id)
+        ).all())
+
+    def _filas(self, noche_primero: bool):
+        manana = _fila(codigo=1, nombre="Mañana")
+        tarde = _fila(codigo=2, nombre="Tarde", dia="Miércoles")
+        noche = _fila(nombre="Noche", dia="Martes")            # sin código
+        return [noche, manana, tarde] if noche_primero else [manana, tarde, noche]
+
+    @pytest.mark.parametrize("noche_primero", [False, True])
+    def test_se_importan_las_tres_y_noche_se_autoderiva(
+        self, session, sched, con_noche, noche_primero,
+    ):
+        coms, prev = _reimportar(session, sched, self._filas(noche_primero))
+        nombres = {c.nombre: c for c in coms.values()}
+        assert set(nombres) == {"Mañana", "Tarde", "Noche"}
+        assert nombres["Tarde"].numero == 2
+        assert nombres["Mañana"].numero == 1
+        assert nombres["Noche"].numero not in (1, 2)
+        assert len({c.numero for c in coms.values()}) == 3
+        # ninguna se descarta entera: todas conservan su horario
+        for n in ("Mañana", "Tarde", "Noche"):
+            assert self._entradas(session, sched, n)[1] == 1
+        # y no hubo errores de "código ya usado"
+        assert not [w for w in prev.warnings if "ya está usado" in w or "ya existe" in w]
+
+    @pytest.mark.parametrize("noche_primero", [False, True])
+    def test_noche_conserva_su_configuracion_por_nombre(
+        self, session, sched, con_noche, noche_primero,
+    ):
+        coms, _ = _reimportar(session, sched, self._filas(noche_primero))
+        noche = next(c for c in coms.values() if c.nombre == "Noche")
+        assert noche.cupo == 71 and noche.descripcion == "aula del fondo"
+        tarde = next(c for c in coms.values() if c.nombre == "Tarde")
+        assert tarde.descripcion == ""          # no heredó la de Noche por el código 2
 
     def test_si_el_archivo_declara_el_codigo_de_todas_no_hay_conflicto(
         self, session, sched, con_noche,
@@ -273,3 +314,18 @@ class TestRechazaCodigosRepetidosTrasReimportar:
         ])
         assert coms[3].nombre == "Noche" and coms[3].cupo == 71
         assert coms[2].nombre == "Tarde"
+
+    def test_el_chequeo_de_seguridad_rechaza_numeros_repetidos(self, session, sched):
+        """Red de seguridad por si algún camino futuro deja dos comisiones con
+        el mismo número: se rechaza con un mensaje que dice cuál."""
+        from src.services.cronograma_import_service import (
+            ImportPreview, MateriaEnPreview, _verificar_numeros_unicos,
+        )
+        _comision(session, sched, 1, "A", cupo=30, coef=0.5)
+        _comision(session, sched, 1, "B", cupo=30, coef=0.5, dia="Martes")
+        prev = ImportPreview(schedule_id=sched.id, materias=[MateriaEnPreview(
+            materia_codigo=MAT, materia_nombre="x", resolution_type="direct",
+        )])
+        with pytest.raises(ValueError) as exc:
+            _verificar_numeros_unicos(session, sched.id, prev)
+        assert "código 1" in str(exc.value) and "'A'" in str(exc.value)

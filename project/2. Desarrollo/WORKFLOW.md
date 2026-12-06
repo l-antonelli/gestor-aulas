@@ -683,14 +683,19 @@ hoja por año lectivo.
      comisiones previas antes de crear las nuevas, **devolviendo los
      atributos manuales** (cupo, descripción, coeficiente de
      asignación, carrera asignada — el archivo de horarios no trae esos
-     campos y no puede reponerlos; fix auditoría 2026-09-23): se
-     empareja primero por **nombre** (todas las comisiones del archivo)
-     y, con las que quedan sin pareja, por **código**; cada comisión
-     vieja se usa una sola vez (fix 2026-12-05, H2 y D-041). Si una
-     comisión con configuración manual ya no está en el archivo, la
-     vista previa avisa que esa configuración se pierde; y si tras
-     importar dos comisiones de una materia quedarían con el mismo
-     código, se rechaza el archivo y no se cambia nada. Con `ignorar`, la materia queda
+     campos y no puede reponerlos; fix auditoría 2026-09-23). La
+     configuración de cada comisión vieja se devuelve a una comisión del
+     archivo (fix 2026-12-05, H2, D-041 y revisión): primero a la que
+     coincide en **código y nombre**; después a la que coincide en
+     **nombre**; y por último por **código**, sólo con las viejas cuyo
+     nombre no está en el archivo. Cada una se usa una sola vez. Si la
+     configuración pasa por código a una comisión con otro nombre, la
+     vista previa lo avisa; si una comisión con carrera asignada o
+     descripción ya no está en el archivo, avisa que se pierde. Una
+     comisión **sin código** conserva el número que tenía sólo si el
+     archivo no se lo declara a otra; si no, se le asigna el primer
+     número libre (el orden de las filas no importa y ninguna comisión
+     del archivo se descarta por eso). Con `ignorar`, la materia queda
      intacta. Si el archivo trae el mismo dictado bajo dos códigos
      que resuelven a la misma materia (código de plan + Guaraní), el
      borrado del `reemplazar` se hace una sola vez y el segundo

@@ -464,15 +464,15 @@ def commit_import(
         for a in attrs_previos.sin_entregar_con_configuracion():
             result.avisos.append(
                 f"{mp.materia_codigo}: la comisión '{a['nombre']}' "
-                f"(código {a['numero']}) tenía cupo, peso, carrera o "
-                "descripción configurados y no está en el archivo: esa "
-                "configuración se pierde."
+                f"(código {a['numero']}) tenía carrera asignada o "
+                "descripción y no está en el archivo: esa configuración "
+                "se pierde."
             )
 
-    # Revisión R1 (D-041): tras aplicar el archivo, una materia no puede tener
-    # dos comisiones con el mismo número. Si pasa (p. ej. una declara el código
-    # 2 y otra, sin código, recupera el 2 que tenía), se rechaza todo y no se
-    # cambia nada.
+    # Red de seguridad (R1, D-041): tras aplicar el archivo, una materia no
+    # puede tener dos comisiones con el mismo número. Con la asignación de
+    # números de `_agregar_comisiones_nuevas` no debería pasar; si pasara,
+    # se deshace todo y se rechaza el archivo diciendo cuál.
     _verificar_numeros_unicos(session, schedule_id, preview)
 
     session.commit()
@@ -530,31 +530,40 @@ class _AtributosPrevios:
     def __bool__(self) -> bool:
         return bool(self._pendientes)
 
-    def tomar_por_nombre(self, canon: str) -> Optional[dict]:
-        for a in self._pendientes:
-            if a["canon"] == canon:
-                self._pendientes.remove(a)
-                return a
-        return None
+    def _quitar(self, a: dict) -> dict:
+        self._pendientes.remove(a)
+        return a
 
-    def tomar_por_codigo(self, codigo: int) -> Optional[dict]:
-        for a in self._pendientes:
-            if a["numero"] == codigo:
-                self._pendientes.remove(a)
-                return a
-        return None
+    def asignar(self, comisiones_nuevas) -> list[tuple[Optional[dict], str]]:
+        """Empareja las comisiones del archivo con las viejas (D-041 y ronda 2).
 
-    def asignar(self, comisiones_nuevas) -> dict[int, Optional[dict]]:
-        """Empareja las comisiones del archivo con las viejas (D-041): primero
-        TODAS por nombre y, con las que quedaron sin pareja, por código. Cada
-        comisión vieja se entrega una sola vez. Devuelve ``{posición en el
-        archivo: atributos o None}``."""
-        pares: dict[int, Optional[dict]] = {}
-        for i, c in enumerate(comisiones_nuevas):
-            pares[i] = self.tomar_por_nombre(c.nombre_canonico)
-        for i, c in enumerate(comisiones_nuevas):
-            if pares[i] is None and c.codigo is not None:
-                pares[i] = self.tomar_por_codigo(c.codigo)
+        Orden, para TODAS las del archivo en cada paso: (1) coinciden código Y
+        nombre; (2) por nombre; (3) por código, sólo con las viejas que
+        quedaron sin pareja (o sea, cuyo nombre no está en el archivo). Cada
+        comisión vieja se entrega una sola vez. Devuelve, por posición en el
+        archivo, ``(atributos o None, vía)`` con vía ``"codigo+nombre"``,
+        ``"nombre"``, ``"codigo"`` o ``""``.
+        """
+        pares: list[tuple[Optional[dict], str]] = [(None, "")] * len(comisiones_nuevas)
+        pendientes_idx = list(range(len(comisiones_nuevas)))
+
+        def _paso(via: str, coincide) -> None:
+            for i in list(pendientes_idx):
+                c = comisiones_nuevas[i]
+                for a in self._pendientes:
+                    if coincide(a, c):
+                        pares[i] = (self._quitar(a), via)
+                        pendientes_idx.remove(i)
+                        break
+
+        _paso("codigo+nombre", lambda a, c: (
+            c.codigo is not None and a["numero"] == c.codigo
+            and a["canon"] == c.nombre_canonico
+        ))
+        _paso("nombre", lambda a, c: a["canon"] == c.nombre_canonico)
+        _paso("codigo", lambda a, c: (
+            c.codigo is not None and a["numero"] == c.codigo
+        ))
         return pares
 
     def sin_entregar_con_configuracion(self) -> list[dict]:
@@ -593,9 +602,6 @@ def _borrar_entries_y_comisiones_de_materia(
     coms = list_comisiones_for_schedule_materia(
         session, schedule_id, materia_codigo,
     )
-    from src.services.comision_service import _resolve_default_cupo
-
-    cupo_default = _resolve_default_cupo(session, materia_codigo)
     atributos: list[dict] = []
     for c in coms:
         atributos.append({
@@ -606,14 +612,11 @@ def _borrar_entries_y_comisiones_de_materia(
             "coef_asignacion": c.coef_asignacion,
             "carrera_asignada": c.carrera_asignada,
             "numero": c.numero,
-            # ¿hay algo puesto a mano? (peso distinto del reparto parejo,
-            # cupo distinto del de la materia, descripción o carrera)
-            "configurada": bool(
-                c.descripcion
-                or c.carrera_asignada
-                or c.cupo != cupo_default
-                or abs(c.coef_asignacion - 1.0 / len(coms)) > 1e-6
-            ),
+            # ¿hay algo puesto a mano que valga un aviso? Sólo la carrera
+            # asignada o la descripción: el peso (1.0 por defecto en el
+            # cronograma) y el cupo (0 o el de la materia) casi siempre
+            # difieren y avisarlos saltaba siempre (ronda 2, T2-B).
+            "configurada": bool(c.descripcion or c.carrera_asignada),
         })
         session.delete(c)
     result.comisiones_borradas += len(coms)
@@ -636,7 +639,8 @@ def _agregar_comisiones_nuevas(
       hay colisiones posibles porque se acaba de borrar todo.
     - ``attrs_previos`` (fix H1, 2026-09-23; H2, 2026-12-05): instantánea
       de atributos de las comisiones que el modo "reemplazar" acaba de
-      borrar. Si el código coincide (o, si no, el nombre canónico), se
+      borrar. Se emparejan (código y nombre; si no, nombre; si no, código si
+      el nombre que tenía ese código no está en el archivo) y se
       restituyen ``cupo``, ``descripcion``, ``coef_asignacion``,
       ``carrera_asignada`` y ``numero`` — el archivo de horarios no trae
       esos campos y no puede reponerlos.
@@ -658,6 +662,20 @@ def _agregar_comisiones_nuevas(
     }
 
     pares_previos = attrs_previos.asignar(mp.comisiones_nuevas)
+    # Números que el archivo declara para sus comisiones (y los de las que ya
+    # había): una comisión sin código no puede ocupar ninguno de ellos, ni
+    # recuperando el que tenía ni autoderivándose, sin importar el orden de
+    # las filas (ronda 2, R1 forma nueva).
+    ocupados: set[int] = set(numeros_actuales) | {
+        c.codigo for c in mp.comisiones_nuevas if c.codigo is not None
+    }
+
+    def _numero_libre() -> int:
+        n = 1
+        while n in ocupados:
+            n += 1
+        return n
+
     for idx_new, com_new in enumerate(mp.comisiones_nuevas):
         canon = com_new.nombre_canonico
         if canon in nombres_actuales_canon:
@@ -680,12 +698,23 @@ def _agregar_comisiones_nuevas(
             )
             continue
 
-        _prev = pares_previos[idx_new]
-        # Número: el código declarado en el archivo manda; sino el
-        # número previo restituido por "reemplazar"; sino autoderivar.
+        _prev, _via = pares_previos[idx_new]
+        # Número: el código declarado en el archivo manda; sin código, el
+        # número previo si nadie más lo ocupa; si no, el primero libre.
         _numero = com_new.codigo
-        if _numero is None and _prev:
-            _numero = _prev["numero"]
+        if _numero is None:
+            if _prev and _prev["numero"] not in ocupados:
+                _numero = _prev["numero"]
+            else:
+                _numero = _numero_libre()
+            ocupados.add(_numero)
+        if _prev is not None and _via == "codigo" and _prev["configurada"]:
+            # T2-A: la configuración pasó a una comisión con otro nombre.
+            result.avisos.append(
+                f"{mp.materia_codigo}: la carrera asignada o la descripción "
+                f"de '{_prev['nombre']}' pasó a '{com_new.nombre_comision}' "
+                f"por el código {_prev['numero']}."
+            )
         com_db = create_comision_for_schedule(
             session, schedule_id, mp.materia_codigo,
             nombre=com_new.nombre_comision,
