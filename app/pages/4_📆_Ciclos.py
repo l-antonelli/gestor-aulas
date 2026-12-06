@@ -30,7 +30,9 @@ from src.ui.divergencias_panel import (
 from src.ui.dictado_etiquetas import (
     REC_OPCIONES,
     VIRT_OPCIONES,
+    es_virtual,
     estado_resumen,
+    resumen_expander,
     excepcion_modalidad,
     EXCEPCION_RECURSADO,
     etiqueta_excepciones,
@@ -1058,6 +1060,27 @@ with tab_dictados:
                             st.toast("Cambios descartados.")
                             st.rerun()
 
+            def _resumen_titulo(items: list[dict]) -> str:
+                """Resumen del título de un expander: dictados, sin dictado,
+                🌐 virtuales y 🔶 excepciones (un dictado con las dos clases
+                de excepción cuenta una vez)."""
+                _con = [it for it in items if it["dictado"] is not None]
+                return resumen_expander(
+                    len(_con),
+                    len(items) - len(_con),
+                    sum(
+                        1 for it in _con
+                        if es_virtual(it["dictado"].virtual, it["materia"].virtual)
+                    ),
+                    sum(
+                        1 for it in _con
+                        if it["materia"].codigo in _exc_rec_codes
+                        or excepcion_modalidad(
+                            it["dictado"].virtual, it["materia"].virtual,
+                        )
+                    ),
+                )
+
             def _matches(item: dict) -> bool:
                 pe = item["pe"]
                 mat = item["materia"]
@@ -1182,6 +1205,7 @@ with tab_dictados:
                 _estado = estado_resumen(
                     d is not None,
                     exc_recursado=_exc_rec, exc_modalidad=bool(_exc_mod),
+                    virtual=d is not None and es_virtual(d.virtual, mat.virtual),
                 )
                 if _has_pending:
                     _estado += " · ⏳ sin guardar"
@@ -1392,13 +1416,9 @@ with tab_dictados:
                 items = items_by_carrera[carrera_cod]
                 # filter
                 items_filt = [it for it in items if _matches(it)]
-                # Header stats: con dictado vs sin dictado.
-                n_con = sum(1 for it in items_filt if it["dictado"] is not None)
-                n_sd = sum(1 for it in items_filt if it["dictado"] is None)
                 _hdr = (
                     f"🎓 {carrera_cod} · {carrera_nombre} — "
-                    f"{len(items_filt)} materia(s) "
-                    f"(🟢 {n_con} con dictado · 🔘 {n_sd} sin dictado)"
+                    f"{_resumen_titulo(items_filt)}"
                 )
 
                 if _force_state is True:
@@ -1594,25 +1614,13 @@ with tab_dictados:
                     and (set(it["carreras"]) & _carr_filt_set)
                 ]
 
-                # Stats del header del expander
                 _n_obl = sum(
                     1 for it in _items_comunes_filt if not it["pe"].optativa
                 )
                 _n_opt = sum(
                     1 for it in _items_comunes_filt if it["pe"].optativa
                 )
-                _n_con = sum(
-                    1 for it in _items_comunes_filt
-                    if it["dictado"] is not None
-                )
-                _n_sd = sum(
-                    1 for it in _items_comunes_filt
-                    if it["dictado"] is None
-                )
-                _hdr_com = (
-                    f"🔗 Comunes — {len(_items_comunes_filt)} materia(s) "
-                    f"(🟢 {_n_con} con dictado · 🔘 {_n_sd} sin dictado)"
-                )
+                _hdr_com = f"🔗 Comunes — {_resumen_titulo(_items_comunes_filt)}"
                 if _force_state is True:
                     _expanded_com = True
                 elif _force_state is False:

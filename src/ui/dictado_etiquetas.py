@@ -55,11 +55,44 @@ def excepcion_modalidad(
     return "este ciclo se dicta sólo presencial (la materia es virtual)."
 
 
+def es_virtual(dictado_virtual: Optional[bool], materia_virtual: bool) -> bool:
+    """Modalidad efectiva en el ciclo: la del dictado y, si hereda (None), la de la materia."""
+    return bool(materia_virtual if dictado_virtual is None else dictado_virtual)
+
+
+def etiqueta_virtuales(n: int) -> str:
+    """"🌐 1 virtual" / "🌐 N virtuales" (concuerda en número)."""
+    return f"🌐 {n} virtual" if n == 1 else f"🌐 {n} virtuales"
+
+
+def resumen_expander(n_con: int, n_sin: int, n_virt: int, n_exc: int) -> str:
+    """Resumen del título de un expander (carrera o Comunes), sin contadores en 0.
+
+    `n_con`: dictados · `n_sin`: materias sin dictado · `n_virt`: dictados
+    virtuales · `n_exc`: dictados con alguna excepción 🔶."""
+    partes = []
+    if n_con:
+        partes.append(f"🟢 {n_con} dictado" + ("" if n_con == 1 else "s"))
+    if n_sin:
+        partes.append(f"🔘 {n_sin} sin dictado")
+    if n_virt:
+        partes.append(etiqueta_virtuales(n_virt))
+    if n_exc:
+        partes.append(etiqueta_excepciones(n_exc))
+    return " · ".join(partes) or "sin materias"
+
+
 def estado_resumen(
     tiene_dictado: bool, *, exc_recursado: bool, exc_modalidad: bool,
+    virtual: bool = False,
 ) -> str:
-    """Estado resumido que va arriba a la derecha de cada entrada."""
+    """Estado resumido que va arriba a la derecha de cada entrada.
+
+    `virtual`: la modalidad efectiva del dictado en el ciclo es virtual (sólo
+    se muestra si hay dictado)."""
     base = "🟢 Con dictado" if tiene_dictado else "🔘 Sin dictado"
+    if tiene_dictado and virtual:
+        base += " · 🌐 virtual"
     if exc_recursado and exc_modalidad:
         return f"{base} · 🔶 Excepción de Recursado y de modalidad"
     if exc_recursado:

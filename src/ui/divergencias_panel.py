@@ -115,7 +115,8 @@ def render_panel_divergencias(
         # Sólo hay excepciones 🔶: son deliberadas, no un error.
         st.markdown(
             "### ✅ El ciclo coincide con el plan · "
-            f"{etiqueta_excepciones(n_keep_skip)} (deliberadas)"
+            f"{etiqueta_excepciones(n_keep_skip)} "
+            + ("(deliberada)" if n_keep_skip == 1 else "(deliberadas)")
         )
     else:
         st.markdown(
