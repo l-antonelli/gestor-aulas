@@ -177,6 +177,29 @@ def test_el_resumen_cuenta_las_excepciones_de_las_dos_clases(base_temporal):
     assert metrica.value == "2"
 
 
+def test_una_excepcion_deliberada_no_pone_el_resumen_en_amarillo(base_temporal):
+    eng, ids = base_temporal
+    _nuevas(eng, ids, carrera_dicta=False)  # M2: excepción de Recursado
+    with Session(eng) as s:  # M3 ya no falta (M4, de 2C, no corresponde)
+        create_dictado_for_materia(s, "2026-1C", "M3")
+    at = _abrir()
+    assert not any("no coincide con el plan" in w.value for w in at.warning)
+    textos = "\n".join(
+        str(getattr(c, "value", "")) for c in _hijos(at.main)
+        if type(c).__name__ in ("Markdown", "Success", "Warning", "Info")
+    )
+    assert "El ciclo coincide con el plan" in textos
+    assert "🔶 1 excepción" in textos and "1 excepciones" not in textos
+
+
+def test_con_faltantes_el_resumen_sigue_avisando_y_cuenta_la_excepcion_en_singular(base_temporal):
+    eng, ids = base_temporal
+    _nuevas(eng, ids, carrera_dicta=False)  # M2 excepción, M3 y M4 faltan
+    at = _abrir()
+    aviso = [w.value for w in at.warning if "no coincide con el plan" in w.value]
+    assert aviso and "🔶 1 excepción" in aviso[0] and "1 excepciones" not in aviso[0]
+
+
 # --- crear desde la entrada ------------------------------------------------
 
 def test_materia_que_corresponde_y_no_tiene_dictado_ofrece_crear_dictado(base_temporal):

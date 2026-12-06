@@ -19,6 +19,11 @@ EXCEPCION_RECURSADO = (
 )
 
 
+def etiqueta_excepciones(n: int) -> str:
+    """"🔶 1 excepción" / "🔶 N excepciones" (concuerda en número)."""
+    return f"🔶 {n} excepción" if n == 1 else f"🔶 {n} excepciones"
+
+
 def rec_label(valor: Optional[bool]) -> str:
     """Recursado de la materia (`MateriaDB.dicta_recursado`) -> opción del selector."""
     return REC_OPCIONES[0] if valor is None else ("Sí" if valor else "No")
