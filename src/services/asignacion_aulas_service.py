@@ -2763,9 +2763,9 @@ def get_aulas_disponibles_para_horario(
         o el ``HorarioDB.tipo_clase`` actual.
       - Sin choque con OTROS HorarioDB del mismo plan en la misma
         franja (mismo día y solapamiento horario).
-      - Restriccion de sede (R8): si ``horario.carrera_asignada`` esta
-        seteado, solo aulas de sedes admisibles para esa carrera;
-        sino, sedes admisibles segun la materia (comun/exclusiva).
+      - Restriccion de sede (R8): sedes admisibles segun el grupo de
+        la materia (solo el modo DURO con lista no vacia filtra);
+        ``carrera_asignada`` es solo una etiqueta y no interviene.
         Excepcion: labs compatibles con la materia siempre pasan
         (misma logica que en ``build_inputs``).
 

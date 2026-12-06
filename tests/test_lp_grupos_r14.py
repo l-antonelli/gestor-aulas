@@ -173,7 +173,7 @@ class TestR8Duro:
         """Materia en grupo DURO=[SA]: compat con aulas de SB debe ser
         False, con aulas de SA True."""
         ctx = _seed_basico(session)
-        g_duro = create_grupo(session, "G_DURO", "DURO", [ctx["sede_a_id"]])
+        g_duro = create_grupo(session, "G_DURO", sedes_duras=[ctx["sede_a_id"]])
         ciclo = session.get(CicloDB, "2026-1C")
         _, hids = _add_materia_comision_horario(
             session, "MAT1", "plan-1", ciclo, grupo_id=g_duro.id,
@@ -186,8 +186,8 @@ class TestR8Duro:
     def test_grupo_duro_dos_sedes_admite_ambas(self, session):
         ctx = _seed_basico(session)
         g = create_grupo(
-            session, "G_2SEDES", "DURO",
-            [ctx["sede_a_id"], ctx["sede_b_id"]],
+            session, "G_2SEDES",
+            sedes_duras=[ctx["sede_a_id"], ctx["sede_b_id"]],
         )
         ciclo = session.get(CicloDB, "2026-1C")
         _, hids = _add_materia_comision_horario(
@@ -200,7 +200,7 @@ class TestR8Duro:
     def test_grupo_duro_lista_vacia_fallback_permisivo(self, session):
         """DURO con lista vacía = todas admisibles."""
         _seed_basico(session)
-        g = create_grupo(session, "G_VACIO", "DURO", [])
+        g = create_grupo(session, "G_VACIO", sedes_duras=[])
         ciclo = session.get(CicloDB, "2026-1C")
         _, hids = _add_materia_comision_horario(
             session, "MAT1", "plan-1", ciclo, grupo_id=g.id,
@@ -221,14 +221,16 @@ class TestR10Blando:
     def test_grupo_blando_preferida_es_la_primera(self, session):
         ctx = _seed_basico(session)
         g = create_grupo(
-            session, "G_BLANDO", "BLANDO",
-            [ctx["sede_a_id"], ctx["sede_b_id"]],
+            session, "G_BLANDO",
+            sedes_blandas_ordenadas=[ctx["sede_a_id"], ctx["sede_b_id"]],
         )
         ciclo = session.get(CicloDB, "2026-1C")
         _, hids = _add_materia_comision_horario(
             session, "MAT1", "plan-1", ciclo, grupo_id=g.id,
         )
-        inputs = build_inputs(session, "plan-1", LPConfig())
+        # El modo sale de la config, no del grupo (default DURO).
+        cfg = LPConfig(modos_por_grupo={g.id: "BLANDO"})
+        inputs = build_inputs(session, "plan-1", cfg)
         assert inputs.sede_preferida_por_horario[hids[0]] == "SA"
 
     def test_grupo_blando_no_filtra_sedes(self, session):
@@ -236,21 +238,22 @@ class TestR10Blando:
         primera."""
         ctx = _seed_basico(session)
         g = create_grupo(
-            session, "G_BLANDO2", "BLANDO",
-            [ctx["sede_a_id"], ctx["sede_b_id"]],
+            session, "G_BLANDO2",
+            sedes_blandas_ordenadas=[ctx["sede_a_id"], ctx["sede_b_id"]],
         )
         ciclo = session.get(CicloDB, "2026-1C")
         _, hids = _add_materia_comision_horario(
             session, "MAT1", "plan-1", ciclo, grupo_id=g.id,
         )
-        inputs = build_inputs(session, "plan-1", LPConfig())
+        cfg = LPConfig(modos_por_grupo={g.id: "BLANDO"})
+        inputs = build_inputs(session, "plan-1", cfg)
         # BLANDO no filtra: ambas aulas siguen compat.
         assert inputs.compat[(hids[0], "aula-a")] is True
         assert inputs.compat[(hids[0], "aula-b")] is True
 
     def test_grupo_duro_no_setea_preferida(self, session):
         ctx = _seed_basico(session)
-        g = create_grupo(session, "G_DURO2", "DURO", [ctx["sede_a_id"]])
+        g = create_grupo(session, "G_DURO2", sedes_duras=[ctx["sede_a_id"]])
         ciclo = session.get(CicloDB, "2026-1C")
         _, hids = _add_materia_comision_horario(
             session, "MAT1", "plan-1", ciclo, grupo_id=g.id,
@@ -262,12 +265,13 @@ class TestR10Blando:
 
     def test_grupo_blando_vacio_no_setea_preferida(self, session):
         _seed_basico(session)
-        g = create_grupo(session, "G_BLANDO_VACIO", "BLANDO", [])
+        g = create_grupo(session, "G_BLANDO_VACIO", sedes_blandas_ordenadas=[])
         ciclo = session.get(CicloDB, "2026-1C")
         _, hids = _add_materia_comision_horario(
             session, "MAT1", "plan-1", ciclo, grupo_id=g.id,
         )
-        inputs = build_inputs(session, "plan-1", LPConfig())
+        cfg = LPConfig(modos_por_grupo={g.id: "BLANDO"})
+        inputs = build_inputs(session, "plan-1", cfg)
         assert inputs.sede_preferida_por_horario[hids[0]] is None
 
 
@@ -287,7 +291,7 @@ class TestCarreraAsignadaEsSoloEtiqueta:
         session.add(CarreraDB(codigo="X", nombre="Carrera X"))
         session.commit()
         # Materia en grupo DURO [SA].
-        g = create_grupo(session, "G_ETQ", "DURO", [ctx["sede_a_id"]])
+        g = create_grupo(session, "G_ETQ", sedes_duras=[ctx["sede_a_id"]])
         ciclo = session.get(CicloDB, "2026-1C")
         cid, hids = _add_materia_comision_horario(
             session, "MAT1", "plan-1", ciclo, grupo_id=g.id,
@@ -328,8 +332,8 @@ class TestR12MismaSedePorComision:
         from src.services.asignacion_aulas_service import build_model
         ctx = _seed_basico(session)
         g = create_grupo(
-            session, "G_2S", "DURO",
-            [ctx["sede_a_id"], ctx["sede_b_id"]],
+            session, "G_2S",
+            sedes_duras=[ctx["sede_a_id"], ctx["sede_b_id"]],
         )
         self._seed_materia_multihorario(session, ctx, g.id)
         inputs = build_inputs(session, "plan-1", LPConfig())
@@ -344,8 +348,8 @@ class TestR12MismaSedePorComision:
         from src.services.asignacion_aulas_service import build_model
         ctx = _seed_basico(session)
         g = create_grupo(
-            session, "G_2S", "DURO",
-            [ctx["sede_a_id"], ctx["sede_b_id"]],
+            session, "G_2S",
+            sedes_duras=[ctx["sede_a_id"], ctx["sede_b_id"]],
         )
         cid, hids = self._seed_materia_multihorario(session, ctx, g.id)
         inputs = build_inputs(session, "plan-1", LPConfig())
@@ -365,8 +369,8 @@ class TestR12MismaSedePorComision:
         from src.services.asignacion_aulas_service import build_model
         ctx = _seed_basico(session)
         g = create_grupo(
-            session, "G_2S", "DURO",
-            [ctx["sede_a_id"], ctx["sede_b_id"]],
+            session, "G_2S",
+            sedes_duras=[ctx["sede_a_id"], ctx["sede_b_id"]],
         )
         ciclo = session.get(CicloDB, "2026-1C")
         cid, hids = _add_materia_comision_horario(
@@ -385,7 +389,7 @@ class TestR12MismaSedePorComision:
         porque no hay aulas candidatas en SB para esta comisión."""
         from src.services.asignacion_aulas_service import build_model
         ctx = _seed_basico(session)
-        g = create_grupo(session, "G_1S", "DURO", [ctx["sede_a_id"]])
+        g = create_grupo(session, "G_1S", sedes_duras=[ctx["sede_a_id"]])
         cid, hids = self._seed_materia_multihorario(session, ctx, g.id)
         inputs = build_inputs(session, "plan-1", LPConfig())
         prob, vars_dict = build_model(

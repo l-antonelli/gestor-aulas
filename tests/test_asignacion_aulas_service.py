@@ -1502,11 +1502,20 @@ def _seed_plan_con_carrera(
 
 
 class TestR8SedePorCarrera:
-    """Filtro de sedes admisibles aplicado a `compat` en build_inputs."""
+    """Filtro de sedes admisibles (R8) aplicado a `compat` en
+    `build_inputs` y en la reasignación manual.
+
+    La sede se resuelve por el grupo de la materia (`MateriaDB.grupo_id`
+    + `GrupoMateriaDB`); `ComisionDB.carrera_asignada` es sólo etiqueta.
+    La cobertura de DURO/BLANDO y de la etiqueta vive en
+    `tests/test_lp_grupos_r14.py`; acá quedan los casos que cruzan R8
+    con laboratorios y con la UI de reasignación manual.
+    """
 
     def test_carrera_sin_sedes_configuradas_no_filtra(self, session):
-        """Si la carrera no tiene sedes configuradas, el LP asume 'todas'
-        (fallback) y compat se mantiene como sin R8."""
+        """Si la materia no tiene sedes configuradas (sin grupo con
+        sedes), el LP asume 'todas' (fallback) y compat se mantiene como
+        sin R8."""
         from src.services.asignacion_aulas_service import build_inputs
         _seed_plan_con_carrera(session, "A")
         # 2 aulas en sedes distintas.
@@ -1526,78 +1535,12 @@ class TestR8SedePorCarrera:
         assert inputs.compat[(h_id, "a1")] is True
         assert inputs.compat[(h_id, "a2")] is True
 
-    def test_materia_exclusiva_filtra_aulas_de_otras_sedes(self, session):
-        """Materia de 1 sola carrera con sedes configuradas → solo
-        admite aulas en esas sedes."""
-        from src.services.asignacion_aulas_service import build_inputs
-        from src.services.carrera_sede_service import set_sedes_de_carrera
-        _seed_plan_con_carrera(session, "A")
-        session.add(SedeDB(id="S2", nombre="Sede 2"))
-        session.add(AulaDB(
-            id="a1", sede_id="S1", codigo_aula="a1",
-            nombre="A1", capacidad=30,
-        ))
-        session.add(AulaDB(
-            id="a2", sede_id="S2", codigo_aula="a2",
-            nombre="A2", capacidad=30,
-        ))
-        session.commit()
-        # Carrera A solo admite sede S1.
-        set_sedes_de_carrera(session, "A", ["S1"])
-        inputs = build_inputs(session, "plan-1", LPConfig())
-        h_id = inputs.horarios[0].id
-        assert inputs.compat[(h_id, "a1")] is True
-        assert inputs.compat[(h_id, "a2")] is False
-
-    def test_materia_comun_va_a_sede_default_comunes(self, session):
-        """Materia en >=2 carreras → solo admite la sede marcada como
-        default de comunes."""
-        from src.database.models import (
-            CarreraDB, PlanCarreraVersionDB, PlanEstudioDB,
-        )
-        from datetime import date as _date
-        from src.services.asignacion_aulas_service import build_inputs
-        from src.services.carrera_sede_service import (
-            set_sede_default_comunes, set_sedes_de_carrera,
-        )
-        _seed_plan_con_carrera(session, "A")
-        # Agrego carrera B y enlazo M1 a ella tambien (comun).
-        session.add(CarreraDB(codigo="B", nombre="Car B"))
-        pv_b = "pv-B"
-        session.add(PlanCarreraVersionDB(
-            id=pv_b, carrera_codigo="B", nombre="Plan B",
-            fecha_creacion=_date(2026, 1, 1),
-        ))
-        session.commit()
-        session.add(PlanEstudioDB(
-            id=str(uuid.uuid4()), plan_version_id=pv_b,
-            materia_codigo="M1", carrera_codigo="B",
-        ))
-        session.add(SedeDB(id="S2", nombre="Sede 2"))
-        session.add(SedeDB(id="S_PE", nombre="Pellegrini"))
-        session.add(AulaDB(id="a1", sede_id="S1", codigo_aula="a1", nombre="A1", capacidad=30))
-        session.add(AulaDB(id="a2", sede_id="S2", codigo_aula="a2", nombre="A2", capacidad=30))
-        session.add(AulaDB(id="a_pe", sede_id="S_PE", codigo_aula="a_pe", nombre="A Pell", capacidad=30))
-        session.commit()
-        # Configuracion: carreras A y B tienen sus sedes propias, y
-        # marcamos S_PE como default de comunes.
-        set_sedes_de_carrera(session, "A", ["S1"])
-        set_sedes_de_carrera(session, "B", ["S2"])
-        set_sede_default_comunes(session, "S_PE")
-
-        inputs = build_inputs(session, "plan-1", LPConfig())
-        h_id = inputs.horarios[0].id
-        # M1 es comun → solo admite a_pe.
-        assert inputs.compat[(h_id, "a1")] is False
-        assert inputs.compat[(h_id, "a2")] is False
-        assert inputs.compat[(h_id, "a_pe")] is True
-
     def test_lab_compatible_prevalece_sobre_restriccion_de_sede(self, session):
         """Aunque el aula este fuera de las sedes admisibles, si esta en
         MateriaLaboratorioDB para esa materia, es compatible igual."""
         from src.database.models import MateriaLaboratorioDB
         from src.services.asignacion_aulas_service import build_inputs
-        from src.services.carrera_sede_service import set_sedes_de_carrera
+        from src.services.grupo_materia_service import create_grupo
         _seed_plan_con_carrera(session, "A")
         session.add(SedeDB(id="S2", nombre="Sede 2"))
         # Aula tipo teorica en S1 y un lab en S2.
@@ -1609,10 +1552,12 @@ class TestR8SedePorCarrera:
             id="L_S2", sede_id="S2", codigo_aula="L_S2",
             nombre="Lab S2", capacidad=30, tipo="laboratorio",
         ))
-        session.add(MateriaLaboratorioDB(materia_codigo="M1", aula_id="L_S2"))
-        session.commit()
-        # Carrera A solo admite S1, pero el lab L_S2 es compatible con M1.
-        set_sedes_de_carrera(session, "A", ["S1"])
+        # M1 en un grupo DURO que sólo admite S1.
+        grupo = create_grupo(session, "G_S1", sedes_duras=["S1"])
+        m1 = session.get(MateriaDB, "M1")
+        assert m1 is not None
+        m1.grupo_id = grupo.id
+        session.add(m1)
         # Forzar tipo lab en el horario para que el LP lo trate como lab.
         from src.database.models import HorarioDB as _Hor
         h = session.exec(select(_Hor)).first()
@@ -1620,180 +1565,29 @@ class TestR8SedePorCarrera:
         h.tipo_clase = "laboratorio"
         session.add(h)
         session.commit()
+        # Sin el vínculo materia-lab, el lab de S2 queda fuera.
+        inputs_sin = build_inputs(session, "plan-1", LPConfig())
+        assert inputs_sin.compat[(h.id, "L_S2")] is False
+        # Con el vínculo, L_S2 pasa aunque S2 no sea admisible.
+        session.add(MateriaLaboratorioDB(materia_codigo="M1", aula_id="L_S2"))
+        session.commit()
         inputs = build_inputs(session, "plan-1", LPConfig())
-        # L_S2 sigue siendo compatible aunque este fuera de las sedes
-        # admisibles, porque es lab compatible con M1.
         assert inputs.compat[(h.id, "L_S2")] is True
 
-
-class TestCarreraAsignadaOverride:
-    """Override `ComisionDB.carrera_asignada`: comision organizada para
-    una carrera puntual fuerza la sede admisible via esa carrera en
-    vez de la regla habitual (por materia comun/exclusiva).
-
-    Nota post-refactor: el override vive en la COMISIÓN, no en el
-    horario individual. Los tests setean `ComisionDB.carrera_asignada`
-    y esperan que el LP resuelva sedes admisibles via esa comisión."""
-
-    def test_override_fuerza_sede_de_la_carrera_asignada(self, session):
-        """Materia comun (>=2 carreras) por default va a la sede
-        default de comunes. Si la comisión del horario tiene
-        carrera_asignada=B, el LP debe permitir aulas de las sedes
-        de B en vez de la default de comunes."""
-        from datetime import date as _date
-        from src.database.models import (
-            CarreraDB, ComisionDB as _Com, HorarioDB as _Hor,
-            PlanCarreraVersionDB, PlanEstudioDB,
-        )
-        from src.services.asignacion_aulas_service import build_inputs
-        from src.services.carrera_sede_service import (
-            set_sede_default_comunes, set_sedes_de_carrera,
-        )
-        _seed_plan_con_carrera(session, "A")
-        # Hago M1 comun (agrego carrera B).
-        session.add(CarreraDB(codigo="B", nombre="Car B"))
-        session.add(PlanCarreraVersionDB(
-            id="pv-B", carrera_codigo="B", nombre="Plan B",
-            fecha_creacion=_date(2026, 1, 1),
-        ))
-        session.commit()
-        session.add(PlanEstudioDB(
-            id=str(uuid.uuid4()), plan_version_id="pv-B",
-            materia_codigo="M1", carrera_codigo="B",
-        ))
-        # Sedes: S_PE (default comunes), S_A (de A), S_B (de B).
-        session.add(SedeDB(id="S_PE", nombre="Pellegrini"))
-        session.add(SedeDB(id="S_B", nombre="Siberia"))
-        session.add(AulaDB(
-            id="a_pe", sede_id="S_PE", codigo_aula="a_pe",
-            nombre="A Pell", capacidad=30,
-        ))
-        session.add(AulaDB(
-            id="a_a", sede_id="S1", codigo_aula="a_a",
-            nombre="A A", capacidad=30,
-        ))
-        session.add(AulaDB(
-            id="a_b", sede_id="S_B", codigo_aula="a_b",
-            nombre="A B", capacidad=30,
-        ))
-        session.commit()
-        set_sedes_de_carrera(session, "A", ["S1"])
-        set_sedes_de_carrera(session, "B", ["S_B"])
-        set_sede_default_comunes(session, "S_PE")
-
-        # Sin override: M1 es comun → solo a_pe compatible.
-        inputs = build_inputs(session, "plan-1", LPConfig())
-        h_id = inputs.horarios[0].id
-        assert inputs.compat[(h_id, "a_pe")] is True
-        assert inputs.compat[(h_id, "a_a")] is False
-        assert inputs.compat[(h_id, "a_b")] is False
-
-        # Con override en la COMISIÓN: carrera_asignada=B, solo a_b
-        # compatible (la sede default de comunes ya no aplica).
-        h = session.exec(select(_Hor).where(_Hor.id == h_id)).first()
-        assert h is not None
-        com = session.get(_Com, h.comision_id)
-        assert com is not None
-        com.carrera_asignada = "B"
-        session.add(com)
-        session.commit()
-
-        inputs2 = build_inputs(session, "plan-1", LPConfig())
-        assert inputs2.compat[(h_id, "a_pe")] is False
-        assert inputs2.compat[(h_id, "a_a")] is False
-        assert inputs2.compat[(h_id, "a_b")] is True
-
-    def test_override_none_mantiene_comportamiento_previo(self, session):
-        """Sin override, la sede se resuelve como antes (materia)."""
-        from src.services.asignacion_aulas_service import build_inputs
-        from src.services.carrera_sede_service import set_sedes_de_carrera
-        _seed_plan_con_carrera(session, "A")
-        session.add(SedeDB(id="S2", nombre="Sede 2"))
-        session.add(AulaDB(
-            id="a1", sede_id="S1", codigo_aula="a1",
-            nombre="A1", capacidad=30,
-        ))
-        session.add(AulaDB(
-            id="a2", sede_id="S2", codigo_aula="a2",
-            nombre="A2", capacidad=30,
-        ))
-        session.commit()
-        set_sedes_de_carrera(session, "A", ["S1"])
-
-        inputs = build_inputs(session, "plan-1", LPConfig())
-        h_id = inputs.horarios[0].id
-        # Sin override, M1 es exclusiva de A → solo S1.
-        assert inputs.compat[(h_id, "a1")] is True
-        assert inputs.compat[(h_id, "a2")] is False
-
-    def test_override_carrera_sin_sedes_configuradas_no_filtra(self, session):
-        """Si la carrera del override no tiene sedes configuradas,
-        el override es no-op (fallback 'todas las sedes')."""
-        from src.database.models import (
-            CarreraDB, ComisionDB as _Com,
-        )
-        from src.services.asignacion_aulas_service import build_inputs
-        from src.services.carrera_sede_service import (
-            set_sede_default_comunes,
-        )
-        _seed_plan_con_carrera(session, "A")
-        session.add(CarreraDB(codigo="C", nombre="Car C"))
-        session.add(SedeDB(id="S2", nombre="Sede 2"))
-        session.add(SedeDB(id="S_PE", nombre="Pellegrini"))
-        session.add(AulaDB(
-            id="a1", sede_id="S1", codigo_aula="a1",
-            nombre="A1", capacidad=30,
-        ))
-        session.add(AulaDB(
-            id="a2", sede_id="S2", codigo_aula="a2",
-            nombre="A2", capacidad=30,
-        ))
-        session.add(AulaDB(
-            id="a_pe", sede_id="S_PE", codigo_aula="a_pe",
-            nombre="A Pell", capacidad=30,
-        ))
-        session.commit()
-        set_sede_default_comunes(session, "S_PE")
-
-        # Sin sedes para "C", comision.carrera_asignada=C → sin restriccion.
-        h = session.exec(select(HorarioDB)).first()
-        assert h is not None
-        com = session.get(_Com, h.comision_id)
-        assert com is not None
-        com.carrera_asignada = "C"
-        session.add(com)
-        session.commit()
-
-        inputs = build_inputs(session, "plan-1", LPConfig())
-        assert inputs.compat[(h.id, "a1")] is True
-        assert inputs.compat[(h.id, "a2")] is True
-        assert inputs.compat[(h.id, "a_pe")] is True
-
-    def test_get_aulas_disponibles_para_horario_respeta_override(self, session):
-        """La UI de edicion manual del patron tambien debe filtrar
-        por la carrera del override (leido desde la comisión)."""
-        from datetime import date as _date
-        from src.database.models import (
-            CarreraDB, ComisionDB as _Com, HorarioDB as _Hor,
-            PlanCarreraVersionDB, PlanEstudioDB,
-        )
+    def test_get_aulas_disponibles_para_horario_respeta_grupo_duro(
+        self, session,
+    ):
+        """La UI de edición manual del patrón filtra por las sedes del
+        grupo DURO de la materia. `carrera_asignada` (etiqueta) no
+        cambia lo admisible."""
+        from src.database.models import CarreraDB, ComisionDB as _Com
+        from src.database.models import HorarioDB as _Hor
         from src.services.asignacion_aulas_service import (
             get_aulas_disponibles_para_horario,
         )
-        from src.services.carrera_sede_service import (
-            set_sede_default_comunes, set_sedes_de_carrera,
-        )
+        from src.services.grupo_materia_service import create_grupo
         _seed_plan_con_carrera(session, "A")
         session.add(CarreraDB(codigo="B", nombre="Car B"))
-        session.add(PlanCarreraVersionDB(
-            id="pv-B", carrera_codigo="B", nombre="Plan B",
-            fecha_creacion=_date(2026, 1, 1),
-        ))
-        session.commit()
-        session.add(PlanEstudioDB(
-            id=str(uuid.uuid4()), plan_version_id="pv-B",
-            materia_codigo="M1", carrera_codigo="B",
-        ))
         session.add(SedeDB(id="S_PE", nombre="Pellegrini"))
         session.add(SedeDB(id="S_B", nombre="Siberia"))
         session.add(AulaDB(
@@ -1804,9 +1598,13 @@ class TestCarreraAsignadaOverride:
             id="a_b", sede_id="S_B", codigo_aula="a_b",
             nombre="A B", capacidad=30, tipo="teorica",
         ))
+        # M1 en un grupo DURO que sólo admite S_B.
+        grupo = create_grupo(session, "G_B", sedes_duras=["S_B"])
+        m1 = session.get(MateriaDB, "M1")
+        assert m1 is not None
+        m1.grupo_id = grupo.id
+        session.add(m1)
         session.commit()
-        set_sedes_de_carrera(session, "B", ["S_B"])
-        set_sede_default_comunes(session, "S_PE")
 
         h = session.exec(select(_Hor)).first()
         assert h is not None
@@ -1822,7 +1620,7 @@ class TestCarreraAsignadaOverride:
             session, "plan-1", h.id,
         )
         ids = {a.id for a in aulas}
-        # Solo a_b (sede de B); a_pe (default comunes) queda fuera.
+        # Sólo a_b (sede del grupo); a_pe queda fuera.
         assert "a_b" in ids
         assert "a_pe" not in ids
 
@@ -1948,21 +1746,23 @@ class TestComputeEstadoMetricas:
 class TestPreferenciaBlandaSede:
     """El LP prefiere la sede preferida pero no la hace obligatoria.
 
-    Con `λ_sede_pref > 0`, entre aulas compatibles el LP elige las que
-    están en la sede preferida. Cuando esa sede se satura, se desplaza
-    la carga a las otras sedes admisibles minimizando la penalidad total.
+    La preferencia sólo existe en modo BLANDO (config
+    `modos_por_grupo`): la sede preferida es la primera de la lista
+    ordenada del grupo. Con `λ_sede_pref > 0`, entre aulas compatibles
+    el LP elige las de esa sede. Cuando se satura, la carga se desplaza
+    a las otras sedes minimizando la penalidad total.
     """
 
     def _seed_dos_sedes_una_materia(
         self, session: Session, *, cap_pref: int = 30, cap_alt: int = 30,
         esperados: int = 20,
     ) -> dict:
-        """Materia M1 en carrera A con sedes {S1, S2} admisibles.
-        La sede preferida por defecto (sin labs) es S1 (menor id).
-        """
-        from src.services.carrera_sede_service import set_sedes_de_carrera
+        """Materia M1 en un grupo BLANDO con sedes ordenadas [S1, S2].
+        La sede preferida es S1 (la primera de la lista). Devuelve el
+        ctx con `grupo_id`; usar `self._cfg(ctx)` para el LPConfig que
+        activa el modo BLANDO."""
+        from src.services.grupo_materia_service import create_grupo
         ctx = _seed_plan_con_carrera(session, "A")
-        # Cambiar el esperado a algo que quepa fácil en un aula.
         # `_seed_plan_con_carrera` ya crea M1 con esperados=20.
         session.add(SedeDB(id="S2", nombre="Sede 2"))
         session.add(AulaDB(
@@ -1974,15 +1774,28 @@ class TestPreferenciaBlandaSede:
             nombre="A alt", capacidad=cap_alt,
         ))
         session.commit()
-        set_sedes_de_carrera(session, "A", ["S1", "S2"])
+        grupo = create_grupo(
+            session, "G_BLANDO_PB", sedes_blandas_ordenadas=["S1", "S2"],
+        )
+        m1 = session.get(MateriaDB, "M1")
+        assert m1 is not None
+        m1.grupo_id = grupo.id
+        session.add(m1)
+        session.commit()
+        ctx["grupo_id"] = grupo.id
         return ctx
+
+    @staticmethod
+    def _cfg(ctx: dict, **kwargs) -> LPConfig:
+        """LPConfig con el grupo del seed en modo BLANDO."""
+        return LPConfig(modos_por_grupo={ctx["grupo_id"]: "BLANDO"}, **kwargs)
 
     def test_sede_preferida_se_expone_en_lp_inputs(self, session):
         """Fase 3 agrega `sede_preferida_por_horario` a LPInputs."""
-        self._seed_dos_sedes_una_materia(session)
-        inputs = build_inputs(session, "plan-1", LPConfig())
+        ctx = self._seed_dos_sedes_una_materia(session)
+        inputs = build_inputs(session, "plan-1", self._cfg(ctx))
         h_id = inputs.horarios[0].id
-        # S1 es el menor id → sede preferida.
+        # S1 es la primera de la lista del grupo → sede preferida.
         assert inputs.sede_preferida_por_horario[h_id] == "S1"
         # aula_sede_id también expuesto.
         assert inputs.aula_sede_id["a_pref"] == "S1"
@@ -1991,8 +1804,8 @@ class TestPreferenciaBlandaSede:
     def test_default_lambda_prefiere_aula_de_sede_preferida(self, session):
         """Con dos aulas idénticas (mismo cap), el LP elige la de la
         sede preferida por el término blando."""
-        self._seed_dos_sedes_una_materia(session)
-        _inputs, solution = run_lp_dry(session, "plan-1", LPConfig())
+        ctx = self._seed_dos_sedes_una_materia(session)
+        _inputs, solution = run_lp_dry(session, "plan-1", self._cfg(ctx))
         assert solution.status == "optimal"
         h_id = list(solution.x_assignments.keys())[0]
         # Elige a_pref (S1) sobre a_alt (S2) porque el término blando
@@ -2004,9 +1817,9 @@ class TestPreferenciaBlandaSede:
         libertad para elegir cualquiera de las dos aulas iguales. No
         podemos afirmar cuál elige (empate), pero verificamos que el
         objetivo no incluya el término de sede."""
-        self._seed_dos_sedes_una_materia(session)
+        ctx = self._seed_dos_sedes_una_materia(session)
         _inputs, sol = run_lp_dry(
-            session, "plan-1", LPConfig(lambda_sede_pref=0.0),
+            session, "plan-1", self._cfg(ctx, lambda_sede_pref=0.0),
         )
         assert sol.status == "optimal"
         # El aula asignada es válida (S1 o S2), pero el under se
@@ -2015,7 +1828,7 @@ class TestPreferenciaBlandaSede:
         # Vamos a validar que si volvemos a correr con λ_sede_pref > 0
         # y el aula elegida no era la preferida, ahora sí cambia.
         _inputs2, sol2 = run_lp_dry(
-            session, "plan-1", LPConfig(lambda_sede_pref=100.0),
+            session, "plan-1", self._cfg(ctx, lambda_sede_pref=100.0),
         )
         assert sol2.status == "optimal"
         h_id = list(sol2.x_assignments.keys())[0]
@@ -2037,39 +1850,40 @@ class TestPreferenciaBlandaSede:
         _add_comision_horario(
             session, "plan-1", "M2", "Lunes", 8, 10,
         )
+        # M2 comparte el grupo BLANDO [S1, S2].
+        m2 = session.get(MateriaDB, "M2")
+        assert m2 is not None
+        m2.grupo_id = ctx["grupo_id"]
+        session.add(m2)
         session.commit()
 
-        _inputs, solution = run_lp_dry(session, "plan-1", LPConfig())
+        _inputs, solution = run_lp_dry(session, "plan-1", self._cfg(ctx))
         assert solution.status == "optimal"
         # Cada horario tiene una aula distinta (R3: no doble booking).
         aulas_asignadas = set(solution.x_assignments.values())
         assert aulas_asignadas == {"a_pref", "a_alt"}
 
     def test_materia_sin_sede_preferida_no_aporta_al_objetivo(self, session):
-        """Materia común sin sede default: `sede_preferida = None`.
-        El término blando no se aplica a este horario, aunque λ > 0."""
-        # Duplico M1 a otra carrera para que quede común.
-        from src.database.models import (
-            CarreraDB, PlanCarreraVersionDB, PlanEstudioDB,
+        """Materia en un grupo DURO (modo por defecto): no hay sede
+        preferida, aunque el grupo tenga sedes y λ > 0. La preferencia
+        sólo existe en BLANDO."""
+        ctx = self._seed_dos_sedes_una_materia(session)
+        from src.services.grupo_materia_service import create_grupo
+        g_duro = create_grupo(
+            session, "G_DURO_PB", sedes_duras=["S1", "S2"],
         )
-        from datetime import date as _date
-        self._seed_dos_sedes_una_materia(session)
-        session.add(CarreraDB(codigo="B", nombre="Car B"))
-        session.add(PlanCarreraVersionDB(
-            id="pv-B", carrera_codigo="B", nombre="Plan B",
-            fecha_creacion=_date(2026, 1, 1),
-        ))
+        m1 = session.get(MateriaDB, "M1")
+        assert m1 is not None
+        m1.grupo_id = g_duro.id
+        session.add(m1)
         session.commit()
-        session.add(PlanEstudioDB(
-            id=str(uuid.uuid4()), plan_version_id="pv-B",
-            materia_codigo="M1", carrera_codigo="B",
-        ))
-        session.commit()
-        # No setear default de comunes → sedes_admisibles = None.
-        inputs = build_inputs(session, "plan-1", LPConfig())
+        # Sin `modos_por_grupo` el grupo corre en DURO.
+        cfg = LPConfig(lambda_sede_pref=100.0)
+        inputs = build_inputs(session, "plan-1", cfg)
         h_id = inputs.horarios[0].id
-        # Sin restricción ni lab: sede preferida = None.
         assert inputs.sede_preferida_por_horario[h_id] is None
+        _inputs, sol = run_lp_dry(session, "plan-1", cfg)
+        assert sol.status == "optimal"
 
 
 # =============================================================================
@@ -2089,7 +1903,6 @@ class TestRestriccionSedesConsecutivas:
         """Crea una comisión con 2 horarios en la misma materia. Los
         dos con capacidad amplia en 2 sedes distintas para que el LP
         elija libremente."""
-        from src.services.carrera_sede_service import set_sedes_de_carrera
         ctx = _seed_plan_con_carrera(session, "A")
         # M1 ya tiene 1 horario Lunes 8-10. Agrego uno más contiguo.
         com = session.exec(
@@ -2122,7 +1935,6 @@ class TestRestriccionSedesConsecutivas:
             nombre="A S2", capacidad=30,
         ))
         session.commit()
-        set_sedes_de_carrera(session, "A", ["S1", "S2"])
         return ctx
 
     def test_pares_riesgo_gap_menor_al_margen(self, session):
@@ -2214,25 +2026,15 @@ class TestR11ParesEntreMaterias:
         """Dos materias M1 y M2 del mismo (A, 1, 1C). M1 lunes 8-10,
         M2 lunes 10-12. Dos sedes disponibles, cada carrera con acceso
         a ambas."""
-        from src.services.carrera_sede_service import set_sedes_de_carrera
         from src.database.models import (
             CarreraDB, PlanCarreraVersionDB, PlanEstudioDB,
         )
         from datetime import date as _date
         ctx = _seed_basic(session)
-        # Ajustar M1 al horario del test.
-        h1_existente = session.exec(
-            select(HorarioDB).where(HorarioDB.codigo_materia == "M1")
-        ).first()
-        h1_existente.hora_inicio = time(h1_ini, 0)
-        h1_existente.hora_fin = time(h1_fin, 0)
-        session.add(h1_existente)
-        # Ajustar hteo de M1.
-        m1 = session.get(MateriaDB, "M1")
-        m1.horas_teoria = float(h1_fin - h1_ini)
-        m1.horas_laboratorio = 0.0
-        m1.horas_semanales = float(h1_fin - h1_ini)
-        session.add(m1)
+        # `_seed_basic` no crea materias: M1 con su horario del test.
+        # `_add_comision_horario` ajusta las horas de la materia.
+        _add_materia_con_serie(session, "M1", ctx["ciclo"], esperados=20)
+        _add_comision_horario(session, "plan-1", "M1", "Lunes", h1_ini, h1_fin)
         # Segunda sede + aulas.
         session.add(SedeDB(id="S2", nombre="Sede 2"))
         session.add(AulaDB(
@@ -2275,8 +2077,7 @@ class TestR11ParesEntreMaterias:
         m2.horas_semanales = float(h2_fin - h2_ini)
         session.add(m2)
         session.commit()
-        # Ambas sedes admisibles para la carrera A.
-        set_sedes_de_carrera(session, "A", ["S1", "S2"])
+        # Sin grupo con sedes: ambas sedes admisibles (fallback permisivo).
         return ctx
 
     def test_pares_riesgo_entre_materias_distintas_detectados(
