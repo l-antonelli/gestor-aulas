@@ -1717,6 +1717,8 @@ def init_db(force: bool = False):
     Las páginas lo llaman en cada rerun; sólo la primera llamada sobre una
     base hace trabajo. Si la migración falla la base no queda marcada y la
     próxima llamada reintenta. ``force=True`` migra aunque ya se haya hecho.
+    Antes de migrar una base existente con una versión nueva de la app hace
+    una copia de seguridad (``respaldo.py``).
     """
     # Importar change_log_service registra los hooks SQLAlchemy sobre
     # las entidades trackeadas ANTES de crear las tablas (para que
@@ -1724,12 +1726,20 @@ def init_db(force: bool = False):
     # `create_all`). Idempotente: los hooks se registran una sola vez
     # aunque init_db se llame multiples veces.
     from src.services import change_log_service  # noqa: F401
+    from src.database import respaldo
+
     clave = str(engine.url)
     with _init_lock:
         if not force and clave in _bases_migradas:
             return
+        # Si la versión de la app cambió desde la última vez, copia la base
+        # ANTES de tocarla; si la copia falla, levanta RespaldoError y no
+        # migra (la base no queda marcada: la próxima llamada reintenta).
+        version = respaldo.version_de_la_app()
+        respaldo.respaldar_antes_de_migrar(engine, version)
         SQLModel.metadata.create_all(engine)
         _run_migrations(engine)
+        respaldo.marcar_version(engine, version)
         _bases_migradas.add(clave)
 
 
