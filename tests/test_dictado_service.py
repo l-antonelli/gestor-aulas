@@ -20,6 +20,7 @@ from src.services.dictado_service import (
     get_skipped_materias_for_ciclo,
     promover_a_regla,
     sync_dictados_para_ciclo,
+    get_drift_summary,
     update_dictado,
 )
 
@@ -974,3 +975,48 @@ class TestBorrarDictadoDeCiclo:
         ciclo = self._setup_ciclo_con_dictado(session)
         result = borrar_dictado_de_ciclo(session, ciclo.id, "NOEXISTE")
         assert result is False
+
+
+
+class TestExcepcionesUnaSolaDefinicion:
+    """D-053 (V2): una sola cuenta de excepciones = Recursado + modalidad,
+    contando una vez cada dictado."""
+
+    def _ciclo(self, session):
+        return TestSyncDictadosParaCiclo()._setup_ciclo_con_plan(session)
+
+    def test_modalidad_distinta_a_la_materia_es_excepcion(self, session):
+        ciclo, mat, _ = self._ciclo(session)
+        d = create_dictado_for_materia(session, ciclo.id, mat.codigo)
+        d.virtual = True  # la materia es presencial
+        session.add(d)
+        session.commit()
+        sync = sync_dictados_para_ciclo(session, ciclo.id)
+        assert sync.excepciones_modalidad == [mat.codigo]
+        drift = get_drift_summary(session, ciclo.id)
+        assert drift.n_excepciones == 1 and not drift.is_clean
+        assert drift.coincide_con_plan
+
+    def test_heredar_o_igual_a_la_materia_no_es_excepcion(self, session):
+        ciclo, mat, _ = self._ciclo(session)
+        d = create_dictado_for_materia(session, ciclo.id, mat.codigo)
+        d.virtual = False  # igual a la materia (presencial)
+        session.add(d)
+        session.commit()
+        drift = get_drift_summary(session, ciclo.id)
+        assert drift.n_excepciones == 0 and drift.is_clean
+
+    def test_un_dictado_con_las_dos_clases_cuenta_una_vez(self, session):
+        ciclo, mat, carrera = TestSyncDictadosParaCiclo()._setup_ciclo_con_plan(
+            session, cuatri_mat="2C",
+        )
+        carrera.dicta_recursado = False
+        session.add(carrera)
+        d = create_dictado_for_materia(session, ciclo.id, mat.codigo)
+        d.virtual = True
+        session.add(d)
+        session.commit()
+        drift = get_drift_summary(session, ciclo.id)
+        assert len(drift.rule_says_skip_but_exists) == 1
+        assert drift.excepciones_modalidad == [mat.codigo]
+        assert drift.n_excepciones == 1

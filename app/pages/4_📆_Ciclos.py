@@ -42,6 +42,7 @@ from src.ui.dictado_etiquetas import (
     virt_valor,
 )
 from src.ui.estado_widget import reconciliar_widget
+from src.ui.expander_estado import expanded_tras_cambio
 
 init_db()
 
@@ -419,7 +420,7 @@ with tab_dictados:
                     ),
                 )
             with _bcol2:
-                _n_exc = len(_drift.rule_says_skip_but_exists)
+                _n_exc = _drift.n_excepciones
                 if _drift.coincide_con_plan:
                     # Las excepciones 🔶 son deliberadas: no son un error.
                     st.success(
@@ -650,11 +651,13 @@ with tab_dictados:
             # Top stats
             # =========================================================
             _n_dictados = len(dictados)
-            # `d.virtual` es Optional[bool]; contamos solo overrides
-            # explicitos hacia virtual (True). Los que estan en None
-            # heredan de la materia y no cuentan como override.
-            _n_virtuales_override = sum(
-                1 for d in dictados if d.virtual is True
+            # Virtuales = modalidad EFECTIVA en el ciclo (la del dictado o,
+            # si hereda, la de la materia): es la misma cuenta de los 🌐 de
+            # los títulos de los expanders.
+            _n_virtuales = sum(
+                1 for d in dictados
+                if d.materia_codigo in mat_map
+                and es_virtual(d.virtual, mat_map[d.materia_codigo].virtual)
             )
             _n_sin_dict = sum(
                 1 for items in items_by_carrera.values()
@@ -674,24 +677,18 @@ with tab_dictados:
                 it["materia_codigo"] for it in _drift.rule_says_skip_but_exists
             }
             _to_create_codes = {it["materia_codigo"] for it in _drift.to_create}
-            _n_exc_modalidad = sum(
-                1 for d in dictados
-                if d.materia_codigo in mat_map and excepcion_modalidad(
-                    d.virtual, mat_map[d.materia_codigo].virtual,
-                )
-            )
-            _n_exc = len(_exc_rec_codes) + _n_exc_modalidad
+            _n_exc = _drift.n_excepciones  # Recursado + modalidad, una vez cada dictado
 
             _ms1, _ms2, _ms3, _ms4 = st.columns(4)
             _ms1.metric("Dictados existentes", _n_dictados)
             _ms2.metric(
-                "Marcados como virtuales",
-                _n_virtuales_override,
+                "🌐 Dictados virtuales",
+                _n_virtuales,
                 help=(
-                    "Dictados a los que se les marcó "
-                    "'virtual = Sí' explícitamente para este "
-                    "ciclo. Los que dicen 'Por defecto' heredan "
-                    "de la materia y no cuentan acá."
+                    "Dictados que se dan en modalidad virtual en este "
+                    "ciclo: la del dictado o, si dice 'Como la materia', "
+                    "la de la materia. Es la suma de los 🌐 de los "
+                    "títulos de abajo."
                 ),
             )
             _ms3.metric("Optativas", len(_opt_codigos))
@@ -852,6 +849,18 @@ with tab_dictados:
                     st.session_state["dict_force_open"] = False
                     st.rerun()
             _force_state = st.session_state.get("dict_force_open")
+            # Un expander no tiene `key`: si cambia su título (cada acción
+            # cambia los contadores) vuelve cerrado. `expanded_tras_cambio`
+            # lo deja abierto cuando el título cambia por una acción, no por
+            # cambiar el ciclo, los filtros o "abrir/cerrar todas".
+            _firma_exp = (
+                sel_ciclo_dict, _q, tuple(_estado), tuple(_modal),
+                tuple(_anios_sel), tuple(_cuatris_sel), _opt_filt,
+                _force_state,
+            )
+            _exp_carreras: dict = st.session_state.setdefault(
+                "_ciclos_expanders", {},
+            )
 
             # =========================================================
             # Detección de cambios pendientes (batch)
@@ -1074,10 +1083,7 @@ with tab_dictados:
                     ),
                     sum(
                         1 for it in _con
-                        if it["materia"].codigo in _exc_rec_codes
-                        or excepcion_modalidad(
-                            it["dictado"].virtual, it["materia"].virtual,
-                        )
+                        if it["materia"].codigo in _drift.codigos_con_excepcion
                     ),
                 )
 
@@ -1421,12 +1427,9 @@ with tab_dictados:
                     f"{_resumen_titulo(items_filt)}"
                 )
 
-                if _force_state is True:
-                    _expanded = True
-                elif _force_state is False:
-                    _expanded = False
-                else:
-                    _expanded = False
+                _expanded = bool(_force_state) or expanded_tras_cambio(
+                    _exp_carreras, carrera_cod, _firma_exp, _hdr,
+                )
                 with st.expander(_hdr, expanded=_expanded):
                     # =================================================
                     # Configuración de la carrera (editable inline)
@@ -1621,12 +1624,11 @@ with tab_dictados:
                     1 for it in _items_comunes_filt if it["pe"].optativa
                 )
                 _hdr_com = f"🔗 Comunes — {_resumen_titulo(_items_comunes_filt)}"
-                if _force_state is True:
-                    _expanded_com = True
-                elif _force_state is False:
-                    _expanded_com = False
-                else:
-                    _expanded_com = False
+                _expanded_com = bool(_force_state) or expanded_tras_cambio(
+                    st.session_state.setdefault("_ciclos_expanders_com", {}),
+                    "comunes", (_firma_exp, tuple(_carreras_de_comunes_filt)),
+                    _hdr_com,
+                )
 
                 with st.expander(_hdr_com, expanded=_expanded_com):
                     st.caption(
