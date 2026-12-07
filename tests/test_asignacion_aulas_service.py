@@ -462,7 +462,7 @@ class TestRunLPDry:
         ])
         session.commit()
 
-        _, sol = run_lp_dry(session, "plan-1")
+        _, sol = run_lp_dry(session, "plan-1", LPConfig(tol_over=0.0))
 
         assert sol.status == "optimal"
         assert sol.x_assignments[h.id] == "big"
@@ -1034,7 +1034,7 @@ class TestPesosFijos:
         (esperados 0, cap 60).
         """
         _seed_dos_comisiones_desbalanceadas(session)
-        cfg = LPConfig(lambda_over=10, lambda_under=1)
+        cfg = LPConfig(lambda_over=10, lambda_under=1, tol_over=0.0, tol_under=0.20)
         _, sol = run_lp_dry(session, "plan-1", cfg)
         assert sol.status == "optimal"
         # over >= 120 - 60*1 = 60 (sobre-ocupación por comisión 1).

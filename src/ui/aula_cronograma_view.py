@@ -1710,14 +1710,17 @@ def _render_panel_fuera_sede_preferida(
         .order_by(LPRunDB.run_at.desc())  # type: ignore[attr-defined]
         .limit(1)
     ).first()
-    modos_por_grupo: dict[str, str] = {}
+    # Base: el modo guardado en cada grupo (sin corridas, o un grupo más
+    # nuevo que la corrida). La última corrida pisa: refleja cómo se asignó.
+    from src.services.grupo_materia_service import modos_de_los_grupos
+    modos_por_grupo: dict[str, str] = modos_de_los_grupos(session)
     if last_run is not None:
         try:
             d = _json.loads(last_run.details_json or "{}")
             ra = (d.get("veredicto", {}) or {}).get(
                 "restricciones_activas", {},
             )
-            modos_por_grupo = dict(ra.get("modos_por_grupo") or {})
+            modos_por_grupo.update(ra.get("modos_por_grupo") or {})
         except (ValueError, TypeError):
             pass
 

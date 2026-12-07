@@ -399,8 +399,8 @@ class TestR12MismaSedePorComision:
         assert (cid, "SA") in y
         assert (cid, "SB") not in y  # sin candidaturas de aula en SB
 
-    def test_r14_default_es_off(self, session):
-        """Verificamos que el default de `LPConfig` deja R12 desactivada
-        para no alterar el comportamiento previo del solver."""
-        cfg = LPConfig()
-        assert cfg.forzar_misma_sede_por_comision is False
+    def test_r14_default_es_on(self, session):
+        """El default de `LPConfig` deja R12 activa: es el criterio del
+        informe (D-065). Se puede apagar con `forzar_misma_sede_por_comision=False`."""
+        assert LPConfig().forzar_misma_sede_por_comision is True
+        assert LPConfig(forzar_misma_sede_por_comision=False).forzar_misma_sede_por_comision is False

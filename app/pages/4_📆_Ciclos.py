@@ -1,4 +1,4 @@
-"""Gestion de Ciclos Lectivos - Creacion de ciclos y dictados."""
+"""Gestión de Ciclos Lectivos - Creación de ciclos y dictados."""
 
 import streamlit as st
 from datetime import date
@@ -45,6 +45,63 @@ from src.ui.estado_widget import reconciliar_widget
 from src.ui.expander_estado import actualizar_abiertos, esta_abierto
 
 init_db()
+
+
+def _contar_dependientes_ciclo(session: Session, ciclo_id: str) -> dict[str, int]:
+    """Cuánto se lleva puesto borrar el ciclo (lo mismo que recorre
+    ``_delete_ciclo_cascade``): planes de cursada, comisiones, horarios,
+    clases y cronogramas."""
+    from sqlalchemy import func
+
+    plan_ids = list(session.exec(
+        select(PlanificacionCursadaDB.id).where(PlanificacionCursadaDB.ciclo_id == ciclo_id)
+    ).all())
+    n_comisiones = n_horarios = n_clases = 0
+    if plan_ids:
+        n_comisiones = session.exec(
+            select(func.count()).select_from(ComisionDB)
+            .where(ComisionDB.plan_cursada_id.in_(plan_ids))  # type: ignore[attr-defined]
+        ).one()
+        n_horarios = session.exec(
+            select(func.count()).select_from(HorarioDB)
+            .join(ComisionDB, HorarioDB.comision_id == ComisionDB.id)
+            .where(ComisionDB.plan_cursada_id.in_(plan_ids))  # type: ignore[attr-defined]
+        ).one()
+        n_clases = session.exec(
+            select(func.count()).select_from(ClaseDB)
+            .where(ClaseDB.plan_cursada_id.in_(plan_ids))  # type: ignore[attr-defined]
+        ).one()
+    n_cronogramas = session.exec(
+        select(func.count()).select_from(ScheduleDB).where(ScheduleDB.ciclo_id == ciclo_id)
+    ).one()
+    return {
+        "planes": len(plan_ids),
+        "comisiones": n_comisiones,
+        "horarios": n_horarios,
+        "clases": n_clases,
+        "cronogramas": n_cronogramas,
+    }
+
+
+def _texto_que_se_borra(ciclo_id: str, c: dict[str, int]) -> str:
+    """Frase para la confirmación: qué se pierde al borrar el ciclo."""
+    def n(cant: int, uno: str, varios: str) -> str:
+        return f"{cant} {uno if cant == 1 else varios}"
+
+    partes = [
+        n(c["planes"], "plan de cursada", "planes de cursada"),
+        n(c["comisiones"], "comisión", "comisiones"),
+        n(c["horarios"], "horario", "horarios"),
+    ]
+    if c["clases"]:
+        partes.append(n(c["clases"], "clase", "clases"))
+    if c["cronogramas"]:
+        partes.append(n(c["cronogramas"], "cronograma", "cronogramas"))
+    return (
+        f"Vas a eliminar el ciclo **{ciclo_id}** y con él: "
+        + ", ".join(partes)
+        + ". **No se puede deshacer.**"
+    )
 
 
 def _delete_ciclo_cascade(session: Session, ciclo_id: str) -> None:
@@ -138,7 +195,7 @@ def _delete_ciclo_cascade(session: Session, ciclo_id: str) -> None:
 
 
 st.set_page_config(page_title="Ciclos", page_icon="📆", layout="wide")
-st.title("📆 Gestion de Ciclos Lectivos")
+st.title("📆 Gestión de Ciclos Lectivos")
 
 # =============================================================================
 # Ciclo selector (shared across tabs)
@@ -166,31 +223,62 @@ with tab_ciclos:
         for c in ciclos:
             ciclos_data.append({
                 "ID": c.id,
-                "Anio": c.anio,
+                "Año": c.anio,
                 "Cuatrimestre": f"{c.numero}C",
                 "Inicio": c.fecha_inicio.strftime("%d/%m/%Y"),
                 "Fin": c.fecha_fin.strftime("%d/%m/%Y"),
-                "Descripcion": c.descripcion,
+                "Descripción": c.descripcion,
             })
         st.dataframe(ciclos_data, use_container_width=True, hide_index=True)
         st.caption(f"Total: {len(ciclos_data)} ciclos")
 
         st.divider()
         st.subheader("Eliminar Ciclo")
+        # Sin ciclo preseleccionado y en dos pasos: borrar un ciclo se lleva
+        # su plan de cursada completo y no tiene "deshacer".
         col1, col2 = st.columns([3, 1])
         with col1:
             ciclo_delete = st.selectbox(
                 "Seleccionar ciclo a eliminar",
                 options=ciclo_ids,
+                index=None,
+                placeholder="Elegí el ciclo que querés eliminar",
                 key="delete_ciclo"
             )
         with col2:
             st.write("")
             st.write("")
-            if st.button("Eliminar", type="secondary", key="btn_delete_ciclo"):
+            if st.button(
+                "Eliminar", type="secondary", key="btn_delete_ciclo",
+                disabled=ciclo_delete is None,
+            ):
+                st.session_state["ciclo_a_confirmar"] = ciclo_delete
+
+        # Si cambió la selección después del primer paso, se vuelve a empezar.
+        if st.session_state.get("ciclo_a_confirmar") != ciclo_delete:
+            st.session_state.pop("ciclo_a_confirmar", None)
+
+        if ciclo_delete is not None and st.session_state.get("ciclo_a_confirmar") == ciclo_delete:
+            with next(get_session()) as session:
+                cuenta = _contar_dependientes_ciclo(session, ciclo_delete)
+            st.warning(_texto_que_se_borra(ciclo_delete, cuenta), icon="⚠️")
+            col_si, col_no, _ = st.columns([2, 1, 3])
+            with col_si:
+                confirmar = st.button(
+                    f"Sí, eliminar {ciclo_delete}", type="primary",
+                    key="btn_confirm_delete_ciclo",
+                )
+            with col_no:
+                cancelar = st.button("Cancelar", key="btn_cancel_delete_ciclo")
+            if cancelar:
+                st.session_state.pop("ciclo_a_confirmar", None)
+                st.rerun()
+            if confirmar:
                 with next(get_session()) as session:
                     try:
                         _delete_ciclo_cascade(session, ciclo_delete)
+                        st.session_state.pop("ciclo_a_confirmar", None)
+                        st.session_state.pop("delete_ciclo", None)
                         st.success(f"Ciclo {ciclo_delete} eliminado")
                         st.rerun()
                     except Exception as e:
@@ -240,14 +328,14 @@ with tab_ciclos:
         col1, col2 = st.columns(2)
 
         with col1:
-            anio = st.number_input("Anio", min_value=2020, max_value=2100, value=date.today().year)
+            anio = st.number_input("Año", min_value=2020, max_value=2100, value=date.today().year)
             numero = st.selectbox("Cuatrimestre", options=[1, 2], format_func=lambda x: f"{x}C")
 
         with col2:
             fecha_inicio = st.date_input("Fecha de inicio")
             fecha_fin = st.date_input("Fecha de fin")
 
-        descripcion = st.text_input("Descripcion (opcional)", placeholder="Ej: Cursado regular")
+        descripcion = st.text_input("Descripción (opcional)", placeholder="Ej: Cursado regular")
 
         # Plan version selection
         if version_options:
@@ -407,7 +495,7 @@ with tab_dictados:
             with next(get_session()) as _drift_sess:
                 _drift = get_drift_summary(_drift_sess, sel_ciclo_dict)
 
-            _bcol1, _bcol2 = st.columns([2, 3])
+            _bcol1, _ = st.columns([2, 3])
             with _bcol1:
                 _do_create = st.button(
                     etiqueta_crear_faltantes(len(_drift.to_create)),
@@ -419,31 +507,8 @@ with tab_dictados:
                         "todavía no lo tiene. No borra nada."
                     ),
                 )
-            with _bcol2:
-                _n_exc = _drift.n_excepciones
-                if _drift.coincide_con_plan:
-                    # Las excepciones 🔶 son deliberadas: no son un error.
-                    st.success(
-                        "✅ El ciclo coincide con el plan"
-                        + (f" · {etiqueta_excepciones(_n_exc)}" if _n_exc else "")
-                    )
-                else:
-                    _drift_parts = []
-                    if _drift.to_create:
-                        _drift_parts.append(
-                            f"➕ faltan {len(_drift.to_create)}"
-                        )
-                    if _drift.to_delete:
-                        _drift_parts.append(
-                            f"🗑️ sobran {len(_drift.to_delete)}"
-                        )
-                    if _n_exc:
-                        _drift_parts.append(etiqueta_excepciones(_n_exc))
-                    st.warning(
-                        "⚠️ El ciclo no coincide con el plan: "
-                        + " · ".join(_drift_parts)
-                        + " · detalle abajo ↓"
-                    )
+            # El resumen "coincide / no coincide con el plan" lo da el panel de
+            # abajo (R1-08: aparecía dos veces seguidas).
 
             # Panel con acciones fila-a-fila. Se muestra siempre: cuando
             # todo coincide, un banner verde lo confirma.

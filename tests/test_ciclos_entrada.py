@@ -196,8 +196,10 @@ def test_con_faltantes_el_resumen_sigue_avisando_y_cuenta_la_excepcion_en_singul
     eng, ids = base_temporal
     _nuevas(eng, ids, carrera_dicta=False)  # M2 excepción, M3 y M4 faltan
     at = _abrir()
-    aviso = [w.value for w in at.warning if "no coincide con el plan" in w.value]
-    assert aviso and "🔶 1 excepción" in aviso[0] and "1 excepciones" not in aviso[0]
+    # El resumen aparece una sola vez: es el encabezado del panel (R1-08).
+    aviso = [m.value for m in at.markdown if "no coincide con el plan" in m.value]
+    assert len(aviso) == 1
+    assert "🔶 1 excepción" in aviso[0] and "1 excepciones" not in aviso[0]
 
 
 # --- 🌐 virtual (D-051) -----------------------------------------------------

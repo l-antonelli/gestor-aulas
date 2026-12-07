@@ -254,16 +254,31 @@ def _render_check_factibilidad(
                     "botón para analizar el plan."
                 )
 
+        modos_actuales = _modos_efectivos(session, key_ns, st.session_state)
+        modos_key = f"{key_ns}_check_modos"
         if correr:
             with st.spinner("Analizando factibilidad estructural…"):
                 reporte = check_factibilidad_estructural(
                     session, plan_id,
                     margen_min_intersede_minutos=int(margen_val),
+                    modos_por_grupo=modos_actuales,
                 )
             st.session_state[estado_key] = reporte
+            # Los modos con los que se hizo el chequeo, para saber si el
+            # resultado sigue valiendo (N1, D-067).
+            st.session_state[modos_key] = dict(modos_actuales)
 
         reporte = st.session_state.get(estado_key)
         if reporte is None:
+            return
+        if st.session_state.get(modos_key) != modos_actuales:
+            st.session_state.pop(estado_key, None)
+            st.session_state.pop(modos_key, None)
+            st.info(
+                "ℹ️ Cambiaste el modo de algún grupo después del último "
+                "chequeo: ese resultado ya no vale. Volvé a apretar "
+                "**▶️ Chequear factibilidad**."
+            )
             return
 
         # Semáforo + resumen.
@@ -579,101 +594,111 @@ def _render_shortcut_ignorar_par(
             st.error(f"No se pudo guardar la excepción: {e}")
 
 
-def _cargar_defaults_desde_ultima_corrida(
-    session: Session, plan_id: str, key_ns: str,
-) -> dict:
-    """Lee la última corrida del plan y devuelve un dict con los
-    valores que se usarán como default del panel.
+def _modos_efectivos(
+    session: Session, key_ns: str, estado,
+) -> dict[str, str]:
+    """Modos DURO/BLANDO que valen ahora para cada grupo: el de los radios del
+    formulario (``{key_ns}_modo_grupo_<id>`` en ``estado``) y, si un grupo no
+    tiene radio, el guardado en el grupo. Es lo que usa el chequeo previo para
+    mirar el mismo problema que va a resolver el asignador (R1-01)."""
+    from src.services.grupo_materia_service import modos_de_los_grupos
 
-    Los defaults **sólo se aplican al primer render** de la pestaña
-    para el plan (idempotente por ``key_ns + plan_id``). Después,
-    Streamlit conserva el estado en ``st.session_state`` y el usuario
-    puede editar libremente.
+    modos = modos_de_los_grupos(session)
+    for gid in list(modos):
+        elegido = estado.get(f"{key_ns}_modo_grupo_{gid}")
+        if elegido in ("DURO", "BLANDO"):
+            modos[gid] = elegido
+    return modos
 
-    Si no hay corridas previas, devuelve dict vacío — cada widget
-    aplica su default original.
-    """
+
+def _valores_por_defecto(session: Session, plan_id: str) -> dict[str, object]:
+    """Valores iniciales de los widgets escalares del formulario, por sufijo de
+    key. Parten de ``LPConfig()`` (los del informe, D-065) y los pisa la última
+    corrida del plan, si hay una."""
     from src.database.models import LPRunDB
     from sqlmodel import select as _select
     import json as _json
 
-    marker_key = f"{key_ns}_defaults_loaded_for_plan"
-    ya_cargado = st.session_state.get(marker_key) == plan_id
-
+    cfg = LPConfig()
+    ra: dict = {}
     last_run = session.exec(
         _select(LPRunDB)
         .where(LPRunDB.plan_cursada_id == plan_id)
         .order_by(LPRunDB.run_at.desc())  # type: ignore[attr-defined]
         .limit(1)
     ).first()
-
-    if last_run is None:
-        # Sin corridas previas: nada que prefill. Marcamos el flag
-        # para no volver a pegarle a la DB en cada rerun.
-        st.session_state[marker_key] = plan_id
-        return {}
-
-    try:
-        d = _json.loads(last_run.details_json or "{}")
-    except (ValueError, TypeError):
-        st.session_state[marker_key] = plan_id
-        return {}
-    ra = (d.get("veredicto", {}) or {}).get("restricciones_activas", {})
-    if not ra:
-        # Corrida vieja sin el bloque `restricciones_activas`. Podemos
-        # armar un dict parcial desde las columnas persistidas.
-        st.session_state[marker_key] = plan_id
-        return {
+    if last_run is not None:
+        # Corridas viejas sin el bloque `restricciones_activas`: sólo las
+        # columnas persistidas.
+        ra = {
             "lambda_over": last_run.lambda_over,
             "lambda_under": last_run.lambda_under,
             "tol_over": last_run.tol_over,
             "tol_under": last_run.tol_under,
-            "respetar_ediciones_manuales":
-                last_run.respetar_ediciones_manuales,
+            "respetar_ediciones_manuales": last_run.respetar_ediciones_manuales,
             "timeout_seconds": last_run.timeout_seconds,
         }
+        try:
+            d = _json.loads(last_run.details_json or "{}")
+            ra.update((d.get("veredicto", {}) or {}).get("restricciones_activas", {}) or {})
+        except (ValueError, TypeError):
+            pass
 
-    # Pre-poblar `st.session_state` con las keys que usa cada widget
-    # para que aparezcan pre-seleccionadas en el primer render.
-    # Estos son parámetros escalares (widgets únicos): sólo prefill si
-    # la key no existe, para respetar cambios del usuario en la sesión.
-    if not ya_cargado:
-        _prefill = {
-            f"{key_ns}_lover": float(ra.get("lambda_over", 10.0)),
-            f"{key_ns}_lunder": float(ra.get("lambda_under", 1.0)),
-            f"{key_ns}_tover": float(ra.get("tol_over", 0.0)),
-            f"{key_ns}_tunder": float(ra.get("tol_under", 0.20)),
-            f"{key_ns}_lsede": float(ra.get("lambda_sede_pref", 5.0)),
-            f"{key_ns}_margen_intersede":
-                int(ra.get("margen_min_intersede_minutos", 30)),
-            f"{key_ns}_forzar_misma_sede":
-                bool(ra.get("forzar_misma_sede_por_comision", False)),
-            f"{key_ns}_strict_r5": bool(ra.get("strict_r5", True)),
-            f"{key_ns}_respetar": bool(
-                ra.get("respetar_ediciones_manuales", True)
-            ),
-            f"{key_ns}_timeout": int(ra.get("timeout_seconds", 300)),
-        }
-        for k, v in _prefill.items():
-            if k not in st.session_state:
-                st.session_state[k] = v
+    def _v(clave: str, por_defecto):
+        return ra.get(clave, por_defecto)
 
-    # Modos por grupo: pre-populate en CADA render (no sólo la primera
-    # vez). Los widgets `st.radio` con keys dinámicas basadas en
-    # grupo_id pueden ser destruidos por Streamlit cuando la vista
-    # colapsa/expande, y sin este re-prefill los grupos vuelven al
-    # default "DURO" perdiendo la config persistida. Sólo seteamos si
-    # la key no está en session_state (respetamos cambios del usuario
-    # dentro de la misma sesión). Cuando el usuario cambia un modo, la
-    # key ya está seteada por el widget → no se pisa.
-    modos = ra.get("modos_por_grupo") or {}
-    for gid, modo in modos.items():
+    return {
+        "lover": float(_v("lambda_over", cfg.lambda_over)),
+        "lunder": float(_v("lambda_under", cfg.lambda_under)),
+        "tover": float(_v("tol_over", cfg.tol_over)),
+        "tunder": float(_v("tol_under", cfg.tol_under)),
+        "lsede": float(_v("lambda_sede_pref", cfg.lambda_sede_pref)),
+        "margen_intersede": int(_v(
+            "margen_min_intersede_minutos", cfg.margen_min_intersede_minutos,
+        )),
+        "forzar_misma_sede": bool(_v(
+            "forzar_misma_sede_por_comision", cfg.forzar_misma_sede_por_comision,
+        )),
+        "strict_r5": bool(_v("strict_r5", cfg.strict_r5)),
+        "respetar": bool(_v(
+            "respetar_ediciones_manuales", cfg.respetar_ediciones_manuales,
+        )),
+        "timeout": int(_v("timeout_seconds", cfg.timeout_seconds)),
+    }
+
+
+def _cargar_defaults_desde_ultima_corrida(
+    session: Session, plan_id: str, key_ns: str,
+) -> None:
+    """Deja en ``st.session_state`` el valor inicial de cada widget del
+    formulario, en vez de ``value=`` en el widget (Streamlit avisa si un
+    widget con key tiene las dos cosas, R1-06).
+
+    - Parámetros escalares: ``LPConfig()`` pisado por la última corrida del plan
+      (``_valores_por_defecto``). Se completan los que faltan en cada render
+      (un widget que se desmonta pierde su estado) y se reescriben todos al
+      cambiar de plan; lo que el usuario cambió en esta sesión no se pisa.
+    - Modos por grupo: el modo guardado en cada grupo (D-061), no el de la
+      última corrida.
+    """
+    marker_key = f"{key_ns}_defaults_loaded_for_plan"
+    plan_nuevo = st.session_state.get(marker_key) != plan_id
+
+    for sufijo, valor in _valores_por_defecto(session, plan_id).items():
+        k = f"{key_ns}_{sufijo}"
+        if plan_nuevo or k not in st.session_state:
+            st.session_state[k] = valor
+
+    # Modos por grupo en CADA render: los `st.radio` con keys dinámicas se
+    # destruyen cuando la vista colapsa y sin esto volverían a un default
+    # equivocado. Si la key ya existe es porque el usuario la cambió.
+    from src.services.grupo_materia_service import modos_de_los_grupos
+    for gid, modo in modos_de_los_grupos(session).items():
         k = f"{key_ns}_modo_grupo_{gid}"
-        if k not in st.session_state:
+        if plan_nuevo or k not in st.session_state:
             st.session_state[k] = modo
 
     st.session_state[marker_key] = plan_id
-    return {}
 
 
 def _render_config_form(
@@ -710,12 +735,29 @@ def _render_config_form(
     # Panel de chequeo de factibilidad estructural (Fase 7).
     _render_check_factibilidad(session, plan_id, key_ns)
 
+    # Modo por grupo FUERA del formulario: dentro de un `st.form` el valor de
+    # un radio no llega a `session_state` hasta enviar, y el chequeo de arriba
+    # no veía el modo que se estaba eligiendo en pantalla (H1, D-067). Fuera,
+    # cada cambio se aplica al instante y el chequeo y la corrida usan lo
+    # mismo.
+    with st.container(border=True):
+        st.markdown("**🧭 Modo de sede por grupo**")
+        st.caption(
+            "Cada grupo declara AMBAS configuraciones de sede (set DURO y "
+            "lista BLANDA) en **Materias → 📦 Grupos**, junto con el modo "
+            "con el que se asigna. Acá se puede cambiar el modo **para esta "
+            "corrida**; el chequeo de factibilidad de arriba usa lo que se "
+            "ve acá."
+        )
+        modos_por_grupo = _render_modos_por_grupo(session, key_ns)
+
     with st.form(f"{key_ns}_lp_form"):
         st.markdown("### ⚙️ Configuración del asignador")
         st.caption(
             "Estos parámetros controlan cómo el asignador decide qué "
-            "aula darle a cada horario. Los valores por default son "
-            "una calibración razonable; podés ajustarlos si algún "
+            "aula darle a cada horario. Arrancan con los criterios "
+            "vigentes de la facultad (los del informe) o con los de la "
+            "última corrida de este plan; podés ajustarlos si algún "
             "resultado no te convence. Pasá el mouse por el ⓘ de "
             "cada campo para ver el detalle."
         )
@@ -787,7 +829,6 @@ def _render_config_form(
             with c_alcance2:
                 respetar = st.toggle(
                     "Respetar ediciones manuales",
-                    value=True,
                     help=(
                         "Si está activo, la asignación no pisa "
                         "clases con aula elegida manualmente. "
@@ -812,7 +853,7 @@ def _render_config_form(
             with c_cap1:
                 lambda_over = st.number_input(
                     "Peso de sobre-ocupación (λ over)",
-                    min_value=0.0, value=10.0, step=1.0,
+                    min_value=0.0, step=1.0,
                     help=(
                         "Cuánto se castiga que el aula tenga menos "
                         "capacidad que los inscriptos esperados. "
@@ -823,7 +864,7 @@ def _render_config_form(
                 )
                 tol_over = st.slider(
                     "Tolerancia de sobre-ocupación",
-                    min_value=0.0, max_value=0.5, value=0.0, step=0.05,
+                    min_value=0.0, max_value=0.5, step=0.05,
                     help=(
                         "Margen relativo donde la sobre-ocupación "
                         "no penaliza. 0 = cualquier exceso penaliza."
@@ -833,7 +874,7 @@ def _render_config_form(
             with c_cap2:
                 lambda_under = st.number_input(
                     "Peso de sub-utilización (λ under)",
-                    min_value=0.0, value=1.0, step=0.5,
+                    min_value=0.0, step=0.5,
                     help=(
                         "Cuánto se castiga que el aula tenga "
                         "capacidad muy superior a los inscriptos "
@@ -843,7 +884,7 @@ def _render_config_form(
                 )
                 tol_under = st.slider(
                     "Tolerancia de sub-utilización",
-                    min_value=0.0, max_value=1.0, value=0.20, step=0.05,
+                    min_value=0.0, max_value=1.0, step=0.05,
                     help=(
                         "Margen relativo donde la sub-utilización "
                         "no penaliza. 0.20 = hasta 20% de espacio "
@@ -854,27 +895,21 @@ def _render_config_form(
 
         # -----------------------------------------------------------------
         # Preferencias y restricciones de sede — todo lo relacionado a la
-        # configuración de sedes se agrupa acá: modo por-grupo (DURO/BLANDO),
-        # peso de preferencia (λ sede, sólo aplica a grupos BLANDO),
+        # configuración de sedes se agrupa acá: peso de preferencia (λ sede,
+        # sólo aplica a grupos BLANDO; el modo por-grupo está fuera del form),
         # margen intersede y misma sede por comisión.
         # -----------------------------------------------------------------
         with st.container(border=True):
             st.markdown("**🏛️ Preferencias y restricciones de sede**")
             st.caption(
-                "Cada grupo declara AMBAS configuraciones de sede (set "
-                "DURO y lista BLANDA) en **Materias → 📦 Grupos**. Acá "
-                "elegís qué modo usa el asignador por grupo, y cómo "
-                "pesar las preferencias blandas frente a los traslados "
-                "entre sedes."
+                "Cómo pesar las preferencias blandas frente a los "
+                "traslados entre sedes. El modo de cada grupo (DURO o "
+                "BLANDO) se elige arriba, en **Modo de sede por grupo**."
             )
-
-            # -- Modo por grupo + λ sede pref (pegados: el λ sólo aplica
-            # a grupos en modo BLANDO, tiene sentido verlos juntos).
-            modos_por_grupo = _render_modos_por_grupo(session, key_ns)
 
             lambda_sede_pref = st.number_input(
                 "Peso de preferencia de sede blanda (λ sede)",
-                min_value=0.0, value=5.0, step=1.0,
+                min_value=0.0, step=1.0,
                 help=(
                     "Aplica **sólo a los grupos configurados en modo "
                     "BLANDO** (arriba): costo por cada horario asignado "
@@ -902,7 +937,7 @@ def _render_config_form(
             with c_sede1:
                 margen_intersede = st.number_input(
                     "Margen mínimo entre sedes (minutos)",
-                    min_value=0, max_value=180, value=30, step=5,
+                    min_value=0, max_value=180, step=5,
                     help=(
                         "Si dos horarios contiguos de una misma "
                         "comisión tienen un gap menor a este margen, "
@@ -916,7 +951,6 @@ def _render_config_form(
             with c_sede2:
                 forzar_misma_sede = st.toggle(
                     "Forzar misma sede por comisión",
-                    value=False,
                     help=(
                         "Cuando está activo, el asignador obliga a "
                         "que todos los horarios de una misma comisión "
@@ -940,7 +974,7 @@ def _render_config_form(
             st.markdown("**🛠 Configuración avanzada**")
             timeout = st.number_input(
                 "Tiempo máximo de resolución (segundos)",
-                min_value=10, max_value=1800, value=300, step=30,
+                min_value=10, max_value=1800, step=30,
                 help=(
                     "Si la asignación tarda más que esto, se corta "
                     "y devuelve la mejor solución parcial encontrada."
@@ -950,7 +984,6 @@ def _render_config_form(
 
             strict_r5 = st.toggle(
                 "R4 estricta (valida horas de teoría y de laboratorio)",
-                value=True,
                 help=(
                     "Con **R4 estricta** el LP exige que la suma de "
                     "horarios de teoría iguale las horas de teoría "
@@ -1037,7 +1070,6 @@ def _render_modos_por_grupo(
 
     grupos_ord = sorted(grupos, key=_sort_key)
 
-    st.markdown("**🧭 Modo por grupo**")
     st.caption(
         "**DURO**: filtra por el set duro del grupo (si está vacío, "
         "deja pasar todas). **BLANDO**: no filtra, usa la primera "
@@ -1518,9 +1550,10 @@ def _contar_desactualizados(
 
     # Reconstruir LPConfig desde el snapshot de la última corrida del
     # plan — así la detección refleja exactamente la config con la que
-    # se asignaron las aulas actuales. Si no hay corridas, caemos al
-    # default estricto (todo DURO).
-    modos_por_grupo: dict[str, str] = {}
+    # se asignaron las aulas actuales. Si no hay corridas (o un grupo es
+    # posterior a ellas), vale el modo guardado en el grupo.
+    from src.services.grupo_materia_service import modos_de_los_grupos
+    modos_por_grupo: dict[str, str] = modos_de_los_grupos(session)
     forzar_misma_sede = False
     last_run = session.exec(
         select(LPRunDB)
@@ -1534,7 +1567,7 @@ def _contar_desactualizados(
             ra = (d.get("veredicto", {}) or {}).get(
                 "restricciones_activas", {}
             )
-            modos_por_grupo = dict(ra.get("modos_por_grupo") or {})
+            modos_por_grupo.update(ra.get("modos_por_grupo") or {})
             forzar_misma_sede = bool(
                 ra.get("forzar_misma_sede_por_comision", False)
             )

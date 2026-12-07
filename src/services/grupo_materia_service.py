@@ -33,6 +33,7 @@ from typing import Literal, Optional
 from sqlmodel import Session, select
 
 from src.database.models import (
+    modo_de_fabrica,
     CarreraDB,
     GrupoMateriaCarreraDB,
     GrupoMateriaDB,
@@ -111,6 +112,23 @@ class MateriaAjena:
 # =============================================================================
 
 
+def _validar_modo(modo: str) -> None:
+    if modo not in ("DURO", "BLANDO"):
+        raise ValueError(
+            f"Modo de asignación inválido: {modo!r} (DURO o BLANDO)."
+        )
+
+
+def modos_de_los_grupos(session: Session) -> dict[str, str]:
+    """``{grupo_id: "DURO" | "BLANDO"}`` con el modo guardado en cada grupo:
+    es lo que se pasa a ``LPConfig.modos_por_grupo`` cuando no hay otra
+    elección para la corrida."""
+    return {
+        g.id: (g.modo_asignacion if g.modo_asignacion in ("DURO", "BLANDO") else "DURO")
+        for g in list_grupos(session)
+    }
+
+
 def list_grupos(session: Session) -> list[GrupoMateriaDB]:
     """Devuelve todos los grupos, ordenados por nombre."""
     return list(session.exec(
@@ -161,9 +179,14 @@ def create_grupo(
     chequear_pertenencia_asociadas: bool = True,
     chequear_exclusividad_no_asociadas: bool = True,
     chequear_completitud: bool = True,
+    modo_asignacion: Optional[str] = None,
 ) -> GrupoMateriaDB:
     """Crea un grupo con las dos configuraciones de sede + carreras
     asociadas + flags de chequeo.
+
+    ``modo_asignacion`` (DURO/BLANDO): si se omite, el de fábrica según el
+    nombre (``modo_de_fabrica``: los grupos del informe en BLANDO, el resto
+    en DURO).
 
     Validaciones:
     - Nombre único.
@@ -179,8 +202,14 @@ def create_grupo(
         raise ValueError(f"Ya existe un grupo con nombre '{nombre}'.")
     if es_sin_clasificar:
         _validar_unico_sin_clasificar(session, excluir_id=None)
+    if modo_asignacion is None:
+        modo_asignacion = modo_de_fabrica(
+            nombre, es_sin_clasificar, carreras_asociadas or [],
+        )
+    _validar_modo(modo_asignacion)
 
     grupo = GrupoMateriaDB(
+        modo_asignacion=modo_asignacion,
         nombre=nombre,
         descripcion=descripcion,
         es_sin_clasificar=es_sin_clasificar,
@@ -216,11 +245,18 @@ def update_grupo(
     chequear_pertenencia_asociadas: Optional[bool] = None,
     chequear_exclusividad_no_asociadas: Optional[bool] = None,
     chequear_completitud: Optional[bool] = None,
+    modo_asignacion: Optional[str] = None,
 ) -> None:
     """Actualiza el grupo. Los args con ``None`` se ignoran (dejan la
     configuración previa intacta); los que se pasan (aunque sean
     listas vacías) reemplazan atómicamente."""
     grupo = get_grupo(session, grupo_id)
+
+    if modo_asignacion is not None:
+        _validar_modo(modo_asignacion)
+        if modo_asignacion != grupo.modo_asignacion:
+            grupo.modo_asignacion = modo_asignacion
+            session.add(grupo)
 
     if nombre is not None and nombre != grupo.nombre:
         otro = get_grupo_por_nombre(session, nombre)

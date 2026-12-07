@@ -68,12 +68,16 @@ from src.services.plan_generation_service import (
 class LPConfig:
     """Parámetros que configuran la corrida del LP.
 
-    Defaults alineados con § 3.4 y § 4 del documento de diseño.
+    Los defaults son los criterios vigentes de la facultad, los de la
+    corrida del informe (Tabla 9; D-065): λ sobre 25, λ sub 1, λ sede 15,
+    tolerancias 0,10 de sobrecupo y 0,35 de subutilización, una comisión en
+    una sola sede y margen intersede de 30 min. Antes (§ 3.4 y § 4 del
+    documento de diseño) eran 10 / 1 / 5, 0 / 0,20 y sin forzar sede.
     """
-    lambda_over: float = 10.0
+    lambda_over: float = 25.0
     lambda_under: float = 1.0
-    tol_over: float = 0.0
-    tol_under: float = 0.20
+    tol_over: float = 0.10
+    tol_under: float = 0.35
     # Peso del término blando de preferencia de sede (R10). Cuando > 0,
     # entre dos aulas compatibles con capacidad similar, el LP prefiere
     # la que está en la sede preferida de la materia (regla
@@ -88,7 +92,7 @@ class LPConfig:
     # Setear a 0 para desactivar la preferencia (comportamiento previo a
     # Fase 3). Cuando la sede preferida es None (materia sin restricción
     # de sede), el término no aplica para ese horario aunque λ sea > 0.
-    lambda_sede_pref: float = 5.0
+    lambda_sede_pref: float = 15.0
     # Margen mínimo en minutos entre dos horarios contiguos de la
     # misma comisión que caen en sedes distintas (R11, Fase 4). Si
     # el gap entre fin(h1) y inicio(h2) es < margen, el par no puede
@@ -108,8 +112,8 @@ class LPConfig:
     # sede, con Σ_s y[c, s] = 1, y x[h, a] ≤ y[c, sede(a)] para todo
     # horario h de c. Impide que una comisión se dicte fragmentada
     # entre sedes (los profesores generalmente no viajan a mitad de
-    # semana). Default False para preservar comportamiento previo.
-    forzar_misma_sede_por_comision: bool = False
+    # semana). Default True: es el criterio del informe.
+    forzar_misma_sede_por_comision: bool = True
     # Modo por-grupo de materias (DURO / BLANDO). Cada grupo declara
     # AMBAS configuraciones de sede (set DURO y lista BLANDA); este
     # dict elige qué modo usar en esta corrida para cada grupo.

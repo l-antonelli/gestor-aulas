@@ -69,7 +69,7 @@ class MateriaCarreraEditor:
                     "Plan", disabled=True, width="medium",
                 ),
                 "anio_plan": st.column_config.NumberColumn(
-                    "Anio", min_value=1, max_value=6, step=1, width="small",
+                    "Año", min_value=1, max_value=6, step=1, width="small",
                 ),
                 "cuatrimestre_display": (
                     st.column_config.TextColumn(
@@ -262,7 +262,7 @@ class MateriaCarreraEditor:
                 )
 
             with col2:
-                anio = st.number_input("Anio", min_value=1, max_value=6, value=1, step=1)
+                anio = st.number_input("Año", min_value=1, max_value=6, value=1, step=1)
 
             if is_anual:
                 cuatrimestre = "anual"
