@@ -82,6 +82,7 @@ def test_ciclos_dice_gestion_y_anio_con_tilde(base_temporal):
     assert "Anio" not in [n.label for n in at.number_input]
     columnas = list(at.dataframe[0].value.columns)
     assert "Año" in columnas and "Anio" not in columnas
+    assert "Descripción" in columnas and "Descripcion" not in columnas
 
 
 def test_el_resumen_de_dictados_no_se_repite(base_temporal):

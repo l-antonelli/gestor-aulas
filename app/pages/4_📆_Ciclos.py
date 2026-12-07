@@ -227,7 +227,7 @@ with tab_ciclos:
                 "Cuatrimestre": f"{c.numero}C",
                 "Inicio": c.fecha_inicio.strftime("%d/%m/%Y"),
                 "Fin": c.fecha_fin.strftime("%d/%m/%Y"),
-                "Descripcion": c.descripcion,
+                "Descripción": c.descripcion,
             })
         st.dataframe(ciclos_data, use_container_width=True, hide_index=True)
         st.caption(f"Total: {len(ciclos_data)} ciclos")
@@ -335,7 +335,7 @@ with tab_ciclos:
             fecha_inicio = st.date_input("Fecha de inicio")
             fecha_fin = st.date_input("Fecha de fin")
 
-        descripcion = st.text_input("Descripcion (opcional)", placeholder="Ej: Cursado regular")
+        descripcion = st.text_input("Descripción (opcional)", placeholder="Ej: Cursado regular")
 
         # Plan version selection
         if version_options:

@@ -77,7 +77,7 @@ def inicio() -> None:
 # la rotulaba "main") y las páginas siguen el orden de sus números.
 _paginas = [st.Page(inicio, title="Inicio", icon="🏠", default=True)]
 _paginas += [
-    st.Page(str(ruta))
+    st.Page(f"pages/{ruta.name}")
     for ruta in sorted((Path(__file__).parent / "pages").glob("*.py"))
 ]
 st.navigation(_paginas).run()
