@@ -55,6 +55,9 @@ class Nombres:
     plan: str = "Plan v0"
     cronograma: str = "Horarios 1C 2026 Consolidados"
     cronograma_prueba: str = "2026 2C Test"
+    # D-077: excepción a "obligatorias presenciales": Trabajo Final (G30) es
+    # virtual a nivel materia (sus dictados heredan).
+    obligatorias_virtuales: tuple[str, ...] = ("G30",)
 
 
 # --------------------------------------------------------------------------
@@ -171,7 +174,9 @@ def _borrar_cronograma_de_prueba(path: Path, nombres: Nombres) -> None:
         eng.dispose()
 
 
-def _reglas_a_default(con: sqlite3.Connection) -> None:
+def _reglas_a_default(
+    con: sqlite3.Connection, obligatorias_virtuales: tuple[str, ...] = (),
+) -> None:
     con.execute("UPDATE carreras SET dicta_recursado=0")
     con.execute("UPDATE materias SET dicta_recursado=NULL "
                 "WHERE dicta_recursado IS NOT NULL")
@@ -183,6 +188,11 @@ def _reglas_a_default(con: sqlite3.Connection) -> None:
         "SELECT codigo FROM materias WHERE optativa=1 UNION "
         "SELECT materia_codigo FROM plan_estudio WHERE optativa=1"
         ") THEN 1 ELSE 0 END")
+    for codigo in obligatorias_virtuales:
+        if con.execute("UPDATE materias SET virtual=1 WHERE codigo=?",
+                       (codigo,)).rowcount != 1:
+            raise ValueError(
+                f"La materia {codigo!r} (obligatoria virtual, D-077) no existe.")
     con.execute("UPDATE dictados SET virtual=NULL WHERE virtual IS NOT NULL")
 
 
@@ -276,7 +286,7 @@ def construir_base(
         con = sqlite3.connect(destino)
         con.execute("PRAGMA foreign_keys=ON")
         try:
-            _reglas_a_default(con)
+            _reglas_a_default(con, nombres.obligatorias_virtuales)
             plan_id = _una_fila(con, "planificaciones_cursada", nombres.plan)
             cronograma_id = _una_fila(con, "schedules", nombres.cronograma)
             _plan_limpio_y_normalizado(con, plan_id, cronograma_id)
@@ -292,7 +302,9 @@ def construir_base(
         raise
 
 
-def derivar_con_corrida(sin_corrida: Path, destino: Path) -> dict:
+def derivar_con_corrida(
+    sin_corrida: Path, destino: Path, *, nombres: Nombres = Nombres(),
+) -> dict:
     """Copia la base sin corrida y le agrega **una** corrida del asignador con
     el modo de fábrica de cada grupo."""
     from sqlmodel import Session
@@ -330,7 +342,7 @@ def derivar_con_corrida(sin_corrida: Path, destino: Path) -> dict:
             con.execute("VACUUM")
         finally:
             con.close()
-        return verificar(destino, con_corrida=True)
+        return verificar(destino, con_corrida=True, nombres=nombres)
     except BaseException:
         destino.unlink(missing_ok=True)
         raise
@@ -373,10 +385,18 @@ def verificar(
             "materias con recursado propio"
         assert n("SELECT count(*) FROM materias WHERE cupo=1") == 0, \
             "materias con cupo 1"
-        assert n("SELECT count(*) FROM materias WHERE virtual=1 AND codigo NOT IN "
-                 "(SELECT codigo FROM materias WHERE optativa=1 UNION "
-                 "SELECT materia_codigo FROM plan_estudio WHERE optativa=1)") == 0, \
-            "materias obligatorias virtuales"
+        excepciones = (nombres or Nombres()).obligatorias_virtuales
+        marcas = ",".join("?" * len(excepciones)) or "''"
+        assert con.execute(
+            "SELECT count(*) FROM materias WHERE virtual=1 AND codigo NOT IN "
+            "(SELECT codigo FROM materias WHERE optativa=1 UNION "
+            "SELECT materia_codigo FROM plan_estudio WHERE optativa=1) "
+            f"AND codigo NOT IN ({marcas})", excepciones,
+        ).fetchone()[0] == 0, "materias obligatorias virtuales"
+        assert con.execute(
+            f"SELECT count(*) FROM materias WHERE virtual=0 "
+            f"AND codigo IN ({marcas})", excepciones,
+        ).fetchone()[0] == 0, "excepción obligatoria virtual presencial"
         assert n("SELECT count(*) FROM materias WHERE virtual=0 AND codigo IN "
                  "(SELECT codigo FROM materias WHERE optativa=1 UNION "
                  "SELECT materia_codigo FROM plan_estudio WHERE optativa=1)") == 0, \

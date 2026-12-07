@@ -95,6 +95,9 @@ def _armar_origen(path: Path) -> None:
             MateriaDB(codigo="M3", nombre="Con cupo", horas_semanales=2,
                       horas_teoria=2, horas_laboratorio=0, cupo=1,
                       dicta_recursado=True),
+            # Obligatoria que tiene que seguir virtual (como G30, Trabajo Final).
+            MateriaDB(codigo="M4", nombre="Trabajo final", horas_semanales=2,
+                      horas_teoria=2, horas_laboratorio=0, virtual=True),
         ])
         for cid, anio, num in (("2026-1C", 2026, 1), ("2026-2C", 2026, 2),
                                ("2026-1C-demo-saturacion", 2026, 1)):
@@ -197,6 +200,7 @@ def nombres_fixture() -> cbd.Nombres:
         plan="Plan v0",
         cronograma="Horarios 1C 2026 Consolidados",
         cronograma_prueba="2026 2C Test",
+        obligatorias_virtuales=("M4",),
     )
 
 
@@ -260,6 +264,24 @@ class TestReglas:
                     "select virtual from materias where codigo='M1'") == 0
         assert _uno(sin_corrida,
                     "select virtual from materias where codigo='M2'") == 1
+
+    def test_la_excepcion_declarada_sigue_virtual_aunque_sea_obligatoria(
+        self, sin_corrida,
+    ):
+        # D-077: Trabajo Final (G30) es la excepción a "obligatorias presenciales".
+        assert _uno(sin_corrida,
+                    "select virtual from materias where codigo='M4'") == 1
+        assert _uno(sin_corrida,
+                    "select virtual from materias where codigo='M1'") == 0
+
+    def test_por_defecto_la_excepcion_es_g30(self):
+        assert cbd.Nombres().obligatorias_virtuales == ("G30",)
+
+    def test_falla_si_la_materia_excepcion_no_existe(self, origen, tmp_path):
+        nombres = cbd.Nombres(obligatorias_virtuales=("NOEXISTE",))
+        with pytest.raises(ValueError, match="NOEXISTE"):
+            cbd.construir_base(origen, tmp_path / "out.db", nombres=nombres)
+        assert not (tmp_path / "out.db").exists()
 
     def test_optativa_del_plan_de_estudio_tambien_es_virtual(
         self, origen, nombres, tmp_path,
@@ -408,9 +430,9 @@ class TestModosEIntegridad:
         assert version == respaldo.codigo_de_version(respaldo.version_de_la_app())
 
     def test_verificar_devuelve_un_resumen_y_falla_si_hay_algo_roto(
-        self, sin_corrida, tmp_path,
+        self, sin_corrida, nombres, tmp_path,
     ):
-        resumen = cbd.verificar(sin_corrida, con_corrida=False)
+        resumen = cbd.verificar(sin_corrida, con_corrida=False, nombres=nombres)
         assert resumen["planes"] == 1 and resumen["lp_runs"] == 0
         roto = tmp_path / "roto.db"
         roto.write_bytes(sin_corrida.read_bytes())
@@ -419,7 +441,7 @@ class TestModosEIntegridad:
         con.commit()
         con.close()
         with pytest.raises(AssertionError, match="dictados"):
-            cbd.verificar(roto, con_corrida=False)
+            cbd.verificar(roto, con_corrida=False, nombres=nombres)
 
 
 # --------------------------------------------------------------------------
@@ -429,10 +451,10 @@ class TestModosEIntegridad:
 class TestConCorrida:
 
     def test_deriva_una_base_con_una_corrida_y_aulas_asignadas(
-        self, sin_corrida, tmp_path,
+        self, sin_corrida, nombres, tmp_path,
     ):
         con_corrida = tmp_path / "salida" / "con_corrida.db"
-        cbd.derivar_con_corrida(sin_corrida, con_corrida)
+        cbd.derivar_con_corrida(sin_corrida, con_corrida, nombres=nombres)
         assert _uno(con_corrida, "select count(*) from lp_runs") == 1
         # M1 es presencial (heredó) y tiene aula; M2 es optativa: virtual, sin aula.
         assert _uno(con_corrida,
@@ -442,9 +464,12 @@ class TestConCorrida:
                     "select count(*) from plan_validations") == 1
         assert _filas(con_corrida, "pragma foreign_key_check") == []
 
-    def test_no_modifica_la_base_sin_corrida(self, sin_corrida, tmp_path):
+    def test_no_modifica_la_base_sin_corrida(
+        self, sin_corrida, nombres, tmp_path,
+    ):
         antes = _md5(sin_corrida)
-        cbd.derivar_con_corrida(sin_corrida, tmp_path / "otra.db")
+        cbd.derivar_con_corrida(sin_corrida, tmp_path / "otra.db",
+                                nombres=nombres)
         assert _md5(sin_corrida) == antes
 
     def test_se_niega_a_escribir_en_data_database_db(self, sin_corrida):
@@ -458,6 +483,18 @@ class TestBasesVersionadas:
     No exigen estar en la versión actual de la app: al subir de versión la app
     las migra al abrirlas (con respaldo previo); lo que importa es que sigan
     limpias y que nunca estén en una versión más nueva que la app."""
+
+    def test_trabajo_final_g30_es_virtual_y_las_demas_obligatorias_no(self):
+        for ruta in (REPO / "data" / "database.db",
+                     REPO / "data" / "ejemplos" / "database_con_corrida.db"):
+            assert _uno(ruta, "select virtual from materias "
+                              "where codigo='G30'") == 1, ruta.name
+            assert _uno(
+                ruta,
+                "select count(*) from materias where virtual=1 and codigo<>'G30' "
+                "and codigo not in (select codigo from materias where optativa=1 "
+                "union select materia_codigo from plan_estudio where optativa=1)",
+            ) == 0, ruta.name
 
     def test_la_base_principal_es_la_sin_corrida(self):
         resumen = cbd.verificar(
