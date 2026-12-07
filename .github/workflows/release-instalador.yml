@@ -1,13 +1,14 @@
-# Arma el instalador de Windows y lo sube a la release.
+# Arma el instalador de Windows, lo prueba y lo sube a la release.
 #
-# Corre al publicar una release (sube el .exe como asset) o a mano desde la
-# pestaña Actions (deja el .exe como artefacto descargable, sin tocar ninguna
-# release: sirve para probar).
+# Corre al publicar una release o a mano desde la pestaña Actions (a mano deja
+# el .exe como artefacto descargable, sin tocar ninguna release: sirve para
+# probar).
 #
-# Corre en Ubuntu y compila con Inno Setup sobre Wine dentro de Docker, que es
-# lo mismo que hace scripts/build_installer.sh en una Mac. No usa un runner de
-# Windows porque scripts/build_portable_zip.sh necesita rsync, que esos
-# runners no traen.
+# El .exe se arma en un Windows de GitHub (Inno Setup por choco; el staging en
+# MSYS2) y se instala de verdad en un Windows limpio antes de publicarlo: ver
+# prueba-instalacion-windows.yml. Sólo si esa prueba pasa se sube a la release
+# exactamente el mismo archivo que se probó. (Reemplaza al build en Ubuntu con
+# un emulador de Windows, que fallaba.)
 
 name: Instalador de Windows
 
@@ -16,11 +17,12 @@ on:
     types: [published]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  instalador:
+  verificar:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -37,21 +39,26 @@ jobs:
             exit 1
           fi
 
-      - name: Armar el instalador (Inno Setup sobre Wine, en Docker)
-        env:
-          INNOSETUP_IMAGE: amake/innosetup@sha256:a95717f466f35d59fe5e0d0c0a0f15ad9eaa9d2500981a3bf5eda708a60bc71c
-        run: scripts/build_installer.sh
+  prueba:
+    needs: verificar
+    uses: ./.github/workflows/prueba-instalacion-windows.yml
 
-      - name: Guardar el instalador como artefacto
-        uses: actions/upload-artifact@v4
+  publicar:
+    needs: prueba
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Bajar el instalador que pasó la prueba
+        uses: actions/download-artifact@v4
         with:
           name: instalador-windows
-          path: dist/Instalar-GestorAulas-v*.exe
-          if-no-files-found: error
+          path: dist
 
       - name: Subir el instalador a la release
-        if: github.event_name == 'release'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.event.release.tag_name }}
+          GH_REPO: ${{ github.repository }}
         run: gh release upload "$TAG" dist/Instalar-GestorAulas-v*.exe --clobber

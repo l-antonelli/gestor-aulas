@@ -6,13 +6,16 @@
 # hasta que responde, verifica la migración y la copia automática, reinstala en
 # silencio y exige que los datos sigan, prueba /BASENUEVA=1 y desinstala.
 #
-# Corre a mano (Actions → Run workflow) y en los PRs que tocan el instalador.
-# Nunca publica nada ni usa secretos.
+# Corre a mano (Actions → Run workflow), en los PRs que tocan el instalador y
+# como paso previo de release-instalador.yml (workflow_call), que sólo publica el
+# .exe (artefacto `instalador-windows`) si esta prueba pasó. Este workflow nunca
+# publica nada ni usa secretos.
 
 name: Prueba de instalación en Windows
 
 on:
   workflow_dispatch:
+  workflow_call:
   pull_request:
     paths:
       - installer/**

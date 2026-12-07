@@ -231,15 +231,26 @@ def test_workflow_corre_al_publicar_una_release_y_a_mano(wf):
     assert re.search(r"^\s+workflow_dispatch:", wf, re.M)
 
 
-def test_workflow_permite_subir_assets_a_la_release(wf):
-    assert re.search(r"permissions:\s*\n\s+contents:\s*write", wf)
+def test_workflow_permite_subir_assets_a_la_release_solo_en_el_job_que_publica(wf):
+    # Permisos mínimos: el resto del workflow (build y prueba) sólo lee.
+    assert re.search(r"^permissions:\s*\n\s+contents:\s*read", wf, re.M)
+    assert len(re.findall(r"contents:\s*write", wf)) == 1
+    publicar = wf[wf.index("  publicar:"):]
+    assert re.search(r"permissions:\s*\n\s+contents:\s*write", publicar)
 
 
-def test_workflow_arma_el_instalador_con_el_script_del_repo(wf):
-    # Ubuntu + Docker/Wine: es el camino de build verificado, y los runners
-    # de Windows no traen rsync (que usa build_portable_zip.sh).
-    assert "runs-on: ubuntu-latest" in wf
-    assert "scripts/build_installer.sh" in wf
+def test_workflow_arma_y_prueba_el_instalador_en_windows_antes_de_publicar(wf):
+    # C4 (D-076): ya no se compila con Docker/Wine en Ubuntu. El .exe sale del
+    # workflow de prueba (Windows limpio) y se publica sólo si esa prueba pasó.
+    assert "uses: ./.github/workflows/prueba-instalacion-windows.yml" in wf
+    assert re.search(r"publicar:\s*\n\s+needs:\s*\[?\s*prueba", wf)
+    assert "docker" not in wf.lower() and "wine" not in wf.lower()
+    assert "amake/innosetup" not in wf
+
+
+def test_workflow_publica_el_mismo_exe_que_paso_la_prueba(wf):
+    assert "actions/download-artifact@v4" in wf
+    assert re.search(r"name:\s*instalador-windows", wf)
 
 
 def test_workflow_no_interpola_datos_del_evento_dentro_de_run(wf):
@@ -250,21 +261,30 @@ def test_workflow_no_interpola_datos_del_evento_dentro_de_run(wf):
             assert re.match(r"\s*(TAG:|- name:|if:)", linea), linea
 
 
-def test_workflow_verifica_que_el_tag_coincide_con_la_version(wf):
+def test_workflow_verifica_que_el_tag_coincide_con_la_version_antes_de_armar(wf):
     assert "pyproject.toml" in wf
     assert re.search(r'\[\s*"v\$VERSION"\s*=\s*"\$TAG"\s*\]', wf)
+    assert wf.index("pyproject.toml") < wf.index("uses: ./.github/workflows/prueba-instalacion-windows.yml")
+    assert re.search(r"prueba:\s*\n\s+needs:\s*\[?\s*verificar", wf)
 
 
 def test_workflow_sube_el_exe_a_la_release_solo_en_eventos_de_release(wf):
     assert "if: github.event_name == 'release'" in wf
     assert re.search(r"gh release upload\s+\"\$TAG\"\s+dist/Instalar-GestorAulas-v\*\.exe\s+--clobber", wf)
+    # El job de verificación no puede quedar "skipped" y dejar sin correr la prueba.
+    verificar = wf[wf.index("  verificar:"):wf.index("  prueba:")]
+    assert not re.search(r"^\s{4}if:", verificar, re.M)
 
 
 def test_workflow_acciones_fijadas_a_una_version_mayor(wf):
     usos = re.findall(r"uses:\s*(\S+)", wf)
     assert usos, "no usa ninguna acción"
     for uso in usos:
-        assert re.fullmatch(r"[\w./-]+@v\d+", uso), uso
+        assert uso.startswith("./.github/workflows/") or re.fullmatch(r"[\w./-]+@v\d+", uso), uso
+
+
+def test_prueba_workflow_tambien_se_puede_llamar_desde_otro_workflow(wf_prueba):
+    assert re.search(r"^\s+workflow_call:", wf_prueba, re.M)
 
 
 # ---------------------------------------------------------------------------
@@ -380,14 +400,6 @@ def test_iss_install_delete_cubre_todas_las_carpetas_de_codigo_del_bundle(iss):
 def test_build_fija_la_imagen_de_docker_por_digest(build):
     assert DIGEST.search(build), "INNOSETUP_IMAGE debe fijarse por digest sha256"
     assert "innosetup:innosetup7" not in build.replace("# ", "#").split("INNOSETUP_IMAGE=")[1].splitlines()[0]
-
-
-def test_workflow_fija_la_misma_imagen_por_digest_que_el_script(build, wf):
-    en_script = DIGEST.search(build).group(0)
-    en_wf = DIGEST.search(wf)
-    assert en_wf, "el workflow debe fijar la imagen por digest"
-    assert en_wf.group(0) == en_script
-    assert re.search(r"INNOSETUP_IMAGE:\s*" + re.escape(en_script), wf)
 
 
 # ---------------------------------------------------------------------------

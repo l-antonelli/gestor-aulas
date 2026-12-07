@@ -280,7 +280,7 @@ versión, la lee de `pyproject.toml`.
 |---|---|
 | `installer/gestor-aulas.iss` | Instalación por usuario, acceso directo y desinstalador. El `AppId` **no se cambia nunca**: es lo que hace que una versión nueva actualice a la anterior. |
 | `installer/lanzador.bat` | Lo que abre el acceso directo. Fija `DATABASE_URL` hacia `%LOCALAPPDATA%\GestorAulas\data\database.db` y copia ahí la base inicial sólo si no existe. Usa el Python que trae la app (`python\python.exe`, por ruta y sin descargas) y, si `uv sync` falla, recrea el `.venv` una vez. `start.bat` no se usa en la versión instalada. |
-| `.github/workflows/release-instalador.yml` | Al publicar una release arma el `.exe` y lo sube como asset; también se puede correr a mano desde *Actions* (queda como artefacto). |
+| `.github/workflows/release-instalador.yml` | Al publicar una release arma el `.exe` en un Windows de GitHub, lo instala de verdad en un Windows limpio (`prueba-instalacion-windows.yml`) y **sólo si esa prueba pasa** sube a la release ese mismo `.exe`; a mano desde *Actions* deja el `.exe` como artefacto sin tocar ninguna release. |
 
 Notas para quien mantenga esto:
 
