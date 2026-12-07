@@ -1,4 +1,4 @@
-"""Gestion de Ciclos Lectivos - Creacion de ciclos y dictados."""
+"""Gestión de Ciclos Lectivos - Creación de ciclos y dictados."""
 
 import streamlit as st
 from datetime import date
@@ -195,7 +195,7 @@ def _delete_ciclo_cascade(session: Session, ciclo_id: str) -> None:
 
 
 st.set_page_config(page_title="Ciclos", page_icon="📆", layout="wide")
-st.title("📆 Gestion de Ciclos Lectivos")
+st.title("📆 Gestión de Ciclos Lectivos")
 
 # =============================================================================
 # Ciclo selector (shared across tabs)
@@ -223,7 +223,7 @@ with tab_ciclos:
         for c in ciclos:
             ciclos_data.append({
                 "ID": c.id,
-                "Anio": c.anio,
+                "Año": c.anio,
                 "Cuatrimestre": f"{c.numero}C",
                 "Inicio": c.fecha_inicio.strftime("%d/%m/%Y"),
                 "Fin": c.fecha_fin.strftime("%d/%m/%Y"),
@@ -328,7 +328,7 @@ with tab_ciclos:
         col1, col2 = st.columns(2)
 
         with col1:
-            anio = st.number_input("Anio", min_value=2020, max_value=2100, value=date.today().year)
+            anio = st.number_input("Año", min_value=2020, max_value=2100, value=date.today().year)
             numero = st.selectbox("Cuatrimestre", options=[1, 2], format_func=lambda x: f"{x}C")
 
         with col2:
@@ -495,7 +495,7 @@ with tab_dictados:
             with next(get_session()) as _drift_sess:
                 _drift = get_drift_summary(_drift_sess, sel_ciclo_dict)
 
-            _bcol1, _bcol2 = st.columns([2, 3])
+            _bcol1, _ = st.columns([2, 3])
             with _bcol1:
                 _do_create = st.button(
                     etiqueta_crear_faltantes(len(_drift.to_create)),
@@ -507,31 +507,8 @@ with tab_dictados:
                         "todavía no lo tiene. No borra nada."
                     ),
                 )
-            with _bcol2:
-                _n_exc = _drift.n_excepciones
-                if _drift.coincide_con_plan:
-                    # Las excepciones 🔶 son deliberadas: no son un error.
-                    st.success(
-                        "✅ El ciclo coincide con el plan"
-                        + (f" · {etiqueta_excepciones(_n_exc)}" if _n_exc else "")
-                    )
-                else:
-                    _drift_parts = []
-                    if _drift.to_create:
-                        _drift_parts.append(
-                            f"➕ faltan {len(_drift.to_create)}"
-                        )
-                    if _drift.to_delete:
-                        _drift_parts.append(
-                            f"🗑️ sobran {len(_drift.to_delete)}"
-                        )
-                    if _n_exc:
-                        _drift_parts.append(etiqueta_excepciones(_n_exc))
-                    st.warning(
-                        "⚠️ El ciclo no coincide con el plan: "
-                        + " · ".join(_drift_parts)
-                        + " · detalle abajo ↓"
-                    )
+            # El resumen "coincide / no coincide con el plan" lo da el panel de
+            # abajo (R1-08: aparecía dos veces seguidas).
 
             # Panel con acciones fila-a-fila. Se muestra siempre: cuando
             # todo coincide, un banner verde lo confirma.
