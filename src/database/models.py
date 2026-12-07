@@ -314,6 +314,41 @@ class CarreraSedeDB(SQLModel, table=True):
     sede_id: str = Field(foreign_key="sedes.id", primary_key=True)
 
 
+# Grupos que el informe (Tabla 9) corre en modo BLANDO: son los criterios
+# vigentes de la facultad y los valores de fábrica del modo de cada grupo
+# (D-061). Todo otro grupo, incluidos los nuevos, arranca en DURO. Los
+# nombres se comparan sin tildes ni mayúsculas.
+GRUPOS_BLANDOS_DE_FABRICA = frozenset({
+    "f",
+    "ingenieria civil",
+    "ingenieria electrica",
+    "ingenieria electronica",
+    "ingenieria mecanica",
+    "lic. en fisica",
+    "tuia",
+})
+
+
+def _normalizar_nombre_grupo(nombre: str) -> str:
+    import unicodedata
+    sin_tildes = "".join(
+        c for c in unicodedata.normalize("NFD", nombre)
+        if unicodedata.category(c) != "Mn"
+    )
+    return " ".join(sin_tildes.lower().split())
+
+
+def modo_de_fabrica(nombre: str, es_sin_clasificar: bool = False) -> str:
+    """Modo de asignación (``"DURO"`` o ``"BLANDO"``) que trae de fábrica un
+    grupo con ese nombre. "Sin clasificar" es BLANDO; ver
+    ``GRUPOS_BLANDOS_DE_FABRICA``."""
+    if es_sin_clasificar or _normalizar_nombre_grupo(nombre) == "sin clasificar":
+        return "BLANDO"
+    if _normalizar_nombre_grupo(nombre) in GRUPOS_BLANDOS_DE_FABRICA:
+        return "BLANDO"
+    return "DURO"
+
+
 class GrupoMateriaDB(SQLModel, table=True):
     """Grupo de materias con **dos configuraciones de sede** convivientes.
 
@@ -327,9 +362,10 @@ class GrupoMateriaDB(SQLModel, table=True):
       con modo BLANDO. La primera es la preferida (cost 0), el resto
       son alternativas (suman ``λ_sede_pref``). Sin filtro por sede.
 
-    La **elección del modo por-grupo** se hace en el panel del
-    asignador (``LPConfig.modos_por_grupo``). Los grupos declaran las
-    dos configs, el LP elige cuál usar en cada corrida.
+    El **modo del grupo** (``modo_asignacion``) es el que usa el
+    asignador por defecto; el panel lo precarga y la corrida lo puede
+    cambiar para esa corrida sola (``LPConfig.modos_por_grupo``). Trae
+    de fábrica los valores del informe (``modo_de_fabrica``).
 
     Cada ``MateriaDB`` pertenece a exactamente un grupo (partición
     estricta enforzada en service layer). El grupo con
@@ -349,6 +385,14 @@ class GrupoMateriaDB(SQLModel, table=True):
     nombre: str = Field(min_length=1, unique=True, index=True)
     descripcion: str = Field(default="")
     es_sin_clasificar: bool = Field(default=False, index=True)
+    # Modo con el que el asignador trata al grupo: "DURO" filtra por el set
+    # duro de sedes; "BLANDO" no filtra y prefiere la lista blanda. No se
+    # llama `modo` a propósito: `_migrate_grupo_materia_schema_v2` borra esa
+    # columna de bases viejas.
+    # server_default: las altas por SQL crudo (carga inicial) no lo mandan.
+    modo_asignacion: str = Field(
+        default="DURO", sa_column_kwargs={"server_default": "DURO"},
+    )
     # Flags que gobiernan qué chequea `chequear_consistencia_grupo`.
     # Los 3 activados = chequeo exclusivo/exhaustivo (comportamiento
     # más estricto, recomendado para grupos transversales). Apagar

@@ -294,6 +294,9 @@ def _run_migrations(eng):
     # SQLite no permite ALTER PRIMARY KEY. Idempotente: sólo actúa
     # si detecta la PK vieja.
     _migrate_grupo_materia_sede_pk(eng)
+    # D-061/D-065: el modo DURO/BLANDO pasa a ser un campo de cada grupo,
+    # con los valores del informe de fábrica. De una vez por base.
+    _migrate_modos_de_fabrica(eng)
     # 2026-10-01: renumeración correlativa de las restricciones del LP
     # (R1–R12) en corridas y validaciones guardadas. Una sola vez.
     _migrate_codigos_restricciones(eng)
@@ -1543,6 +1546,47 @@ def renumerar_codigos_restricciones(texto: str) -> str:
     return _CODIGO_RESTRICCION.sub(
         lambda m: EQUIVALENCIAS_CODIGOS_RESTRICCIONES.get(m.group(0), m.group(0)), texto,
     )
+
+
+def _migrate_modos_de_fabrica(eng):
+    """Agrega ``grupo_materia.modo_asignacion`` y le pone a cada grupo el
+    modo de fábrica (``modo_de_fabrica``: los valores del informe).
+
+    La columna se agrega acá y no en la lista de ``ALTER TABLE`` porque
+    ``_migrate_grupo_materia_schema_v2`` recrea la tabla en bases viejas y
+    la perdería. Los valores se ponen **una sola vez** por base (queda en
+    ``migraciones_de_datos``): lo que el usuario cambie después no se pisa
+    (D-036). En una base nueva ``create_all`` ya creó la columna y esto sólo
+    fija el modo de los grupos de la carga inicial.
+    """
+    from src.database.models import modo_de_fabrica
+
+    nombre = "modos_grupo_valores_informe"
+    with eng.connect() as conn:
+        tabla = conn.exec_driver_sql(
+            "SELECT name FROM sqlite_master "
+            "WHERE type='table' AND name='grupo_materia'"
+        ).fetchone()
+        if not tabla:
+            return
+        columnas = {r[1] for r in conn.exec_driver_sql("PRAGMA table_info(grupo_materia)")}
+        if "modo_asignacion" not in columnas:
+            conn.exec_driver_sql(
+                "ALTER TABLE grupo_materia "
+                "ADD COLUMN modo_asignacion VARCHAR NOT NULL DEFAULT 'DURO'"
+            )
+        if _migracion_aplicada(conn, nombre):
+            conn.commit()
+            return
+        for gid, nombre_grupo, sin_clasificar in conn.exec_driver_sql(
+            "SELECT id, nombre, es_sin_clasificar FROM grupo_materia"
+        ).fetchall():
+            conn.exec_driver_sql(
+                "UPDATE grupo_materia SET modo_asignacion = ? WHERE id = ?",
+                (modo_de_fabrica(nombre_grupo, bool(sin_clasificar)), gid),
+            )
+        _marcar_migracion(conn, nombre)
+        conn.commit()
 
 
 def _migrate_codigos_restricciones(eng):
