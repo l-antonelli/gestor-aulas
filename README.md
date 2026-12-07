@@ -86,7 +86,7 @@ datos** (opción por defecto) o **Empezar con la base nueva**; esta última
 guarda antes la base actual en `data\backups\` como
 `database_antes-de-reinstalar_<fecha>_<hora>.db` (esa copia no se borra sola)
 y recién después la reemplaza. Si no hay base previa no pregunta, y una
-instalación silenciosa (`/SILENT`, `/VERYSILENT`) siempre conserva los datos.
+instalación silenciosa (`/SILENT`, `/VERYSILENT`) conserva los datos, salvo que se pase `/BASENUEVA=1` (la base actual se guarda igual como copia antes de reemplazarla; sin ese parámetro explícito nunca se reemplaza).
 
 **Python propio de la app.** El instalador trae su propio Python
 (`%LOCALAPPDATA%\Programs\GestorAulas\python`, de python-build-standalone)

@@ -103,6 +103,15 @@ begin
   end;
 end;
 
+// ¿Hay que empezar con la base nueva? Sólo si el usuario lo eligió en la
+// pregunta o pasó /BASENUEVA=1 (también sirve en silencioso, para automatizar).
+// Sin ninguna de las dos, nunca: por defecto se conservan los datos.
+function BaseNuevaElegida(): Boolean;
+begin
+  Result := (ExpandConstant('{param:BASENUEVA|0}') = '1') or
+            ((PaginaDatos <> nil) and PaginaDatos.Values[1]);
+end;
+
 // "Empezar con la base nueva": antes de copiar la app se guarda una copia de la
 // base actual en data\backups y recién después se borra, así el lanzador la
 // vuelve a sembrar con la base del instalador. El nombre de la copia NO sigue el
@@ -113,32 +122,29 @@ var
   Base, Carpeta, Copia: String;
   CopiaOk: Boolean;
 begin
-  if (CurStep = ssInstall) and (PaginaDatos <> nil) then
+  if (CurStep = ssInstall) and BaseNuevaElegida() and FileExists(RutaBase()) then
   begin
-    if PaginaDatos.Values[1] then
+    Base := RutaBase();
+    Carpeta := ExpandConstant('{localappdata}\GestorAulas\data\backups');
+    Copia := Carpeta + '\database_antes-de-reinstalar_' +
+             GetDateTimeString('yyyy/mm/dd', '-', ':') + '_' +
+             GetDateTimeString('hhnnss', '-', ':') + '.db';
+    CopiaOk := False;
+    if ForceDirectories(Carpeta) then
+      CopiaOk := FileCopy(Base, Copia, True);
+    if CopiaOk then
     begin
-      Base := RutaBase();
-      Carpeta := ExpandConstant('{localappdata}\GestorAulas\data\backups');
-      Copia := Carpeta + '\database_antes-de-reinstalar_' +
-               GetDateTimeString('yyyy/mm/dd', '-', ':') + '_' +
-               GetDateTimeString('hhnnss', '-', ':') + '.db';
-      CopiaOk := False;
-      if ForceDirectories(Carpeta) then
-        CopiaOk := FileCopy(Base, Copia, True);
-      if CopiaOk then
-      begin
-        if not DeleteFile(Base) then
-          MsgBox('No pude reemplazar la base de datos (¿está abierta la aplicación?). ' +
-                 'Se conservan tus datos.', mbError, MB_OK);
-        // Un -journal viejo junto a una base nueva podría "recuperarla" mal.
-        DeleteFile(Base + '-journal');
-        DeleteFile(Base + '-wal');
-        DeleteFile(Base + '-shm');
-      end
-      else
-        MsgBox('No pude guardar una copia de tu base de datos, así que no la reemplazo. ' +
+      if not DeleteFile(Base) then
+        MsgBox('No pude reemplazar la base de datos (¿está abierta la aplicación?). ' +
                'Se conservan tus datos.', mbError, MB_OK);
-    end;
+      // Un -journal viejo junto a una base nueva podría "recuperarla" mal.
+      DeleteFile(Base + '-journal');
+      DeleteFile(Base + '-wal');
+      DeleteFile(Base + '-shm');
+    end
+    else
+      MsgBox('No pude guardar una copia de tu base de datos, así que no la reemplazo. ' +
+             'Se conservan tus datos.', mbError, MB_OK);
   end;
 end;
 

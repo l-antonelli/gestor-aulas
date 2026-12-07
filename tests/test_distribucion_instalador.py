@@ -873,10 +873,11 @@ def test_iss_base_nueva_guarda_la_copia_antes_de_borrar_la_base(iss):
 
 
 def test_iss_base_nueva_solo_si_el_usuario_la_eligio(iss):
-    codigo = _procedimiento(iss, "CurStepChanged")
-    assert "PaginaDatos" in codigo
-    assert re.search(r"Values\[1\]", codigo), "sólo la opción 'Empezar con la base nueva' borra"
-    assert "<> nil" in codigo or "Assigned(" in codigo, "sin base previa la página no existe"
+    elegida = _procedimiento(iss, "BaseNuevaElegida")
+    assert "PaginaDatos" in elegida
+    assert re.search(r"Values\[1\]", elegida), "sólo la opción 'Empezar con la base nueva' borra"
+    assert "<> nil" in elegida or "Assigned(" in elegida, "sin base previa la página no existe"
+    assert "BaseNuevaElegida()" in _procedimiento(iss, "CurStepChanged")
 
 
 def test_iss_la_copia_no_se_llama_como_los_respaldos_que_rota_la_app(iss):
@@ -913,3 +914,130 @@ def test_readme_documenta_la_pregunta_de_datos_del_instalador(readme):
     assert "empezar con la base nueva" in plano
     assert "data\\backups" in plano
     assert "silenciosa" in plano
+
+
+# ---------------------------------------------------------------------------
+# D-075 (C1): ningún camino del instalador ni del lanzador borra o pisa la base
+# del usuario sin una copia previa o sin que el usuario lo haya pedido
+# ---------------------------------------------------------------------------
+#
+# Inventario (todo lo que puede borrar, mover o sobrescribir la base):
+#   lanzador.bat   - `copy` de la semilla: sólo si la base NO existe.
+#                  - `rmdir /s /q`: sólo el .venv.
+#   .iss [Files]   - nunca instala dentro de {localappdata}\GestorAulas.
+#   .iss [InstallDelete] / [UninstallDelete] - sólo carpetas de la app.
+#   .iss [Code]    - DeleteFile de la base: sólo tras FileCopy ok y sólo si el
+#                    usuario eligió "Empezar con la base nueva" (o /BASENUEVA=1).
+#                  - DelTree de los datos: sólo con "Sí" explícito (por defecto
+#                    "No") y nunca en una desinstalación silenciosa.
+#   app (Python)   - init_db copia antes de migrar y no migra si la copia falla
+#                    (tests/test_respaldo_migracion.py).
+
+
+def _comandos_del_lanzador(lanzador):
+    """Líneas de código (sin REM ni echo), en minúsculas."""
+    return [
+        l.lower()
+        for l in _lineas_lanzador(lanzador)
+        if l and not l.upper().startswith(("REM", "ECHO", "::"))
+    ]
+
+
+def test_lanzador_no_borra_mueve_ni_renombra_la_base(lanzador):
+    for l in _comandos_del_lanzador(lanzador):
+        if re.match(r"(del|erase|move|ren|rename|rd|rmdir|xcopy|robocopy)\b", l.strip()) or \
+                re.search(r"\b(del|erase|move|ren|rename)\s", l):
+            assert "datos_dir" not in l and "db_file" not in l and "database" not in l, l
+            assert "localappdata" not in l, l
+
+
+def test_lanzador_los_unicos_borrados_son_del_venv_de_la_app(lanzador):
+    borrados = [
+        l for l in _comandos_del_lanzador(lanzador)
+        if re.search(r"(^|\s)(del|erase|rd|rmdir)\s", l)
+    ]
+    assert borrados, "se esperaba el borrado del .venv"
+    for l in borrados:
+        assert '"%~dp0.venv"' in l, f"borra algo que no es el .venv de la app: {l}"
+
+
+def test_lanzador_el_unico_copy_es_la_semilla_y_solo_si_no_hay_base(lanzador):
+    lineas = _comandos_del_lanzador(lanzador)
+    copias = [i for i, l in enumerate(lineas) if re.match(r"\s*(copy|xcopy|robocopy)\b", l)]
+    assert len(copias) == 1
+    assert lineas[copias[0] - 1].strip() == 'if not exist "%db_file%" ('
+
+
+def test_iss_files_nunca_instala_dentro_de_los_datos_del_usuario(iss):
+    seccion = re.search(r"^\[Files\](.*?)^\[", iss, re.S | re.M).group(1)
+    for l in seccion.splitlines():
+        if l.strip() and not l.lstrip().startswith(";"):
+            destino = re.search(r'DestDir:\s*"([^"]*)"', l).group(1)
+            assert destino.startswith("{app}"), l
+            assert "localappdata" not in destino.lower(), l
+
+
+def test_iss_install_y_uninstall_delete_solo_tocan_carpetas_de_la_app(iss):
+    for seccion in ("InstallDelete", "UninstallDelete"):
+        cuerpo = re.search(rf"^\[{seccion}\](.*?)^\[", iss, re.S | re.M).group(1)
+        for l in cuerpo.splitlines():
+            if l.strip() and not l.lstrip().startswith(";"):
+                nombre = re.search(r'Name:\s*"([^"]*)"', l).group(1)
+                assert nombre.startswith("{app}"), l
+                assert "localappdata" not in nombre.lower(), l
+                assert "data" not in nombre.lower().replace("{app}", ""), l
+
+
+def test_iss_todo_deletefile_viene_despues_de_la_copia_y_solo_si_la_copia_salio_bien(iss):
+    codigo = _codigo_iss(iss)
+    # Fuera de CurStepChanged no hay DeleteFile.
+    sin_paso = codigo.replace(_procedimiento(iss, "CurStepChanged"), "")
+    assert "DeleteFile" not in sin_paso
+    paso = _procedimiento(iss, "CurStepChanged")
+    primero = paso.index("DeleteFile")
+    dentro_del_if = paso.index("if CopiaOk then")
+    assert paso.index("CopiaOk := FileCopy(") < dentro_del_if < primero
+    # Y el `else` de la copia fallida sólo avisa.
+    cola = paso[paso.index("else", dentro_del_if):]
+    assert "DeleteFile" not in cola and "DelTree" not in cola
+
+
+def test_iss_deltree_solo_con_si_explicito_y_nunca_en_silencioso(iss):
+    codigo = _codigo_iss(iss)
+    assert codigo.count("DelTree(") == 1, "el único borrado recursivo es el de los datos al desinstalar"
+    desinstalar = _procedimiento(iss, "CurUninstallStepChanged")
+    i = desinstalar.index("DelTree(")
+    antes = desinstalar[:i]
+    assert "not UninstallSilent" in antes
+    assert "= IDYES" in antes
+    assert "MB_YESNO or MB_DEFBUTTON2" in antes  # por defecto, "No"
+
+
+# --- /BASENUEVA=1: la base nueva también se puede pedir explícito (D-076) ----
+
+
+def test_iss_basenueva_es_un_parametro_explicito_con_valor_por_defecto_cero(iss):
+    codigo = _procedimiento(iss, "BaseNuevaElegida")
+    assert "{param:BASENUEVA|0}" in codigo
+    assert re.search(r"=\s*'1'", codigo), "sólo actúa con /BASENUEVA=1"
+
+
+def test_iss_basenueva_se_combina_con_la_pregunta_sin_cambiar_el_defecto(iss):
+    codigo = _procedimiento(iss, "BaseNuevaElegida")
+    assert "PaginaDatos" in codigo and "Values[1]" in codigo
+    assert "<> nil" in codigo or "Assigned(" in codigo
+    paso = _procedimiento(iss, "CurStepChanged")
+    assert "BaseNuevaElegida()" in paso
+    # La pregunta sigue sin mostrarse en silencioso y sigue por defecto en "Conservar".
+    assert "not WizardSilent" in _procedimiento(iss, "InitializeWizard")
+    assert re.search(r"Values\[0\]\s*:=\s*True", _procedimiento(iss, "InitializeWizard"))
+
+
+def test_iss_basenueva_sin_base_previa_no_hace_nada(iss):
+    paso = _procedimiento(iss, "CurStepChanged")
+    assert "FileExists(Base)" in paso or "FileExists(RutaBase())" in paso
+
+
+def test_readme_documenta_basenueva(readme):
+    plano = _plano(readme)
+    assert "/BASENUEVA=1" in plano
