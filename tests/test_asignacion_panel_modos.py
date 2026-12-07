@@ -327,3 +327,46 @@ class TestChequeoVeLosModosSinEnviarElFormulario:
         for f in formularios:
             dentro += [r.key for r in f.radio]
         assert "asig_modo_grupo_GA" not in dentro
+
+
+class TestResultadoDelChequeoViejo:
+    """N1 (D-067): si cambia un modo después de chequear, el resultado anterior
+    no queda en pantalla como si valiera para los modos nuevos."""
+
+    def _abrir(self, tmp_path) -> AppTest:
+        at = AppTest.from_function(
+            _script_r11, args=(str(tmp_path / "db.sqlite"),), default_timeout=90,
+        )
+        at.run()
+        assert not at.exception, at.exception
+        return at
+
+    def test_si_cambia_un_modo_el_resultado_anterior_se_borra_y_se_avisa(self, tmp_path):
+        at = self._abrir(tmp_path)
+        at.button(key="asig_check_run").click().run()
+        assert "El plan pasa las validaciones estructurales" in _veredicto_del_chequeo(at)
+
+        at.radio(key="asig_modo_grupo_GA").set_value("DURO")
+        at.radio(key="asig_modo_grupo_GB").set_value("DURO")
+        at.run()
+
+        texto = _veredicto_del_chequeo(at)
+        assert "El plan pasa las validaciones estructurales" not in texto
+        assert any("cambiaste el modo" in i.value.lower() for i in at.info), [i.value for i in at.info]
+
+    def test_sin_cambios_el_resultado_se_conserva(self, tmp_path):
+        at = self._abrir(tmp_path)
+        at.button(key="asig_check_run").click().run()
+        at.run()
+        assert "El plan pasa las validaciones estructurales" in _veredicto_del_chequeo(at)
+        assert not any("cambiaste el modo" in i.value.lower() for i in at.info)
+
+    def test_volver_a_chequear_muestra_el_resultado_de_los_modos_nuevos(self, tmp_path):
+        at = self._abrir(tmp_path)
+        at.button(key="asig_check_run").click().run()
+        for gid in ("GA", "GB"):
+            at.radio(key=f"asig_modo_grupo_{gid}").set_value("DURO")
+        at.run()
+        at.button(key="asig_check_run").click().run()
+        assert "bloqueo(s) detectado(s)" in _veredicto_del_chequeo(at)
+        assert not any("cambiaste el modo" in i.value.lower() for i in at.info)

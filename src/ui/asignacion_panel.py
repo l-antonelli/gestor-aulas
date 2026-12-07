@@ -254,19 +254,31 @@ def _render_check_factibilidad(
                     "botón para analizar el plan."
                 )
 
+        modos_actuales = _modos_efectivos(session, key_ns, st.session_state)
+        modos_key = f"{key_ns}_check_modos"
         if correr:
             with st.spinner("Analizando factibilidad estructural…"):
                 reporte = check_factibilidad_estructural(
                     session, plan_id,
                     margen_min_intersede_minutos=int(margen_val),
-                    modos_por_grupo=_modos_efectivos(
-                        session, key_ns, st.session_state,
-                    ),
+                    modos_por_grupo=modos_actuales,
                 )
             st.session_state[estado_key] = reporte
+            # Los modos con los que se hizo el chequeo, para saber si el
+            # resultado sigue valiendo (N1, D-067).
+            st.session_state[modos_key] = dict(modos_actuales)
 
         reporte = st.session_state.get(estado_key)
         if reporte is None:
+            return
+        if st.session_state.get(modos_key) != modos_actuales:
+            st.session_state.pop(estado_key, None)
+            st.session_state.pop(modos_key, None)
+            st.info(
+                "ℹ️ Cambiaste el modo de algún grupo después del último "
+                "chequeo: ese resultado ya no vale. Volvé a apretar "
+                "**▶️ Chequear factibilidad**."
+            )
             return
 
         # Semáforo + resumen.
