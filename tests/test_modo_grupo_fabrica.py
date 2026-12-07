@@ -196,3 +196,63 @@ class TestServicio:
             assert modos[a.id] == "BLANDO"
             assert modos[b.id] == "DURO"
             assert set(modos.values()) <= {"DURO", "BLANDO"}
+
+
+class TestReconocimientoPorCarreraAsociada:
+    """H3 (D-067): en bases con los nombres de la carga inicial ("Específicas de
+    Ingenieria Civil"), el modo de fábrica se reconoce también por la carrera
+    asociada al grupo (`grupo_materia_carrera`)."""
+
+    @pytest.mark.parametrize("codigo", ["A", "C", "E", "M", "LF", "IA"])
+    def test_un_grupo_de_una_carrera_blanda_es_blando(self, codigo):
+        assert modo_de_fabrica("Específicas de lo que sea", carreras_asociadas=[codigo]) == "BLANDO"
+
+    @pytest.mark.parametrize("codigo", ["G", "I", "LM", "PF", "PM", "R"])
+    def test_un_grupo_de_una_carrera_dura_es_duro(self, codigo):
+        assert modo_de_fabrica("Específicas de lo que sea", carreras_asociadas=[codigo]) == "DURO"
+
+    def test_un_grupo_transversal_con_varias_carreras_no_se_decide_por_carrera(self):
+        # FB lo comparten carreras blandas y duras: queda como dice su nombre.
+        assert modo_de_fabrica("FB", carreras_asociadas=["C", "E", "G"]) == "DURO"
+        assert modo_de_fabrica("F", carreras_asociadas=["A", "E", "M"]) == "BLANDO"
+
+    def test_el_nombre_sigue_mandando_sin_carreras(self):
+        assert modo_de_fabrica("TUIA") == "BLANDO"
+        assert modo_de_fabrica("Específicas de Ingenieria Civil") == "DURO"
+
+    def test_migracion_de_una_base_con_los_nombres_de_la_carga_inicial(self, motor):
+        from src.database.models import CarreraDB, GrupoMateriaCarreraDB
+
+        conexion.init_db()
+        with Session(motor) as s:
+            for codigo, nombre in (("C", "Ingenieria Civil"), ("G", "Agrimensura"), ("IA", "TUIA")):
+                s.add(CarreraDB(codigo=codigo, nombre=nombre))
+            s.flush()
+            for gid, nombre, carrera in (
+                ("g-civil", "Específicas de Ingenieria Civil", "C"),
+                ("g-agri", "Específicas de Agrimensura", "G"),
+                ("g-tuia", "Específicas de Tecnicatura Universitaria en Inteligencia Artificial", "IA"),
+            ):
+                s.add(GrupoMateriaDB(id=gid, nombre=nombre))
+                s.flush()
+                s.add(GrupoMateriaCarreraDB(grupo_id=gid, carrera_codigo=carrera))
+            s.commit()
+        with motor.begin() as conn:
+            conn.exec_driver_sql("DELETE FROM migraciones_de_datos WHERE nombre = ?", (MIGRACION,))
+
+        _reiniciar()
+
+        modos = _modos(motor)
+        assert modos["Específicas de Ingenieria Civil"] == "BLANDO"
+        assert modos["Específicas de Tecnicatura Universitaria en Inteligencia Artificial"] == "BLANDO"
+        assert modos["Específicas de Agrimensura"] == "DURO"
+
+    def test_create_grupo_con_su_carrera_asociada_toma_el_modo_de_fabrica(self, motor):
+        from src.database.models import CarreraDB
+
+        conexion.init_db()
+        with Session(motor) as s:
+            s.add(CarreraDB(codigo="C", nombre="Ingenieria Civil"))
+            s.commit()
+            g = svc.create_grupo(s, "Específicas de Ingenieria Civil", carreras_asociadas=["C"])
+            assert g.modo_asignacion == "BLANDO"

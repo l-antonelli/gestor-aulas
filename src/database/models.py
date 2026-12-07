@@ -329,6 +329,12 @@ GRUPOS_BLANDOS_DE_FABRICA = frozenset({
 })
 
 
+# Códigos de las carreras cuyo grupo propio corre BLANDO en el informe: A
+# (Electrónica), C (Civil), E (Eléctrica), M (Mecánica), LF (Lic. en Física) e
+# IA (TUIA).
+CARRERAS_BLANDAS_DE_FABRICA = frozenset({"A", "C", "E", "M", "LF", "IA"})
+
+
 def _normalizar_nombre_grupo(nombre: str) -> str:
     import unicodedata
     sin_tildes = "".join(
@@ -338,14 +344,24 @@ def _normalizar_nombre_grupo(nombre: str) -> str:
     return " ".join(sin_tildes.lower().split())
 
 
-def modo_de_fabrica(nombre: str, es_sin_clasificar: bool = False) -> str:
+def modo_de_fabrica(
+    nombre: str,
+    es_sin_clasificar: bool = False,
+    carreras_asociadas: "list[str] | tuple[str, ...] | None" = None,
+) -> str:
     """Modo de asignación (``"DURO"`` o ``"BLANDO"``) que trae de fábrica un
-    grupo con ese nombre. "Sin clasificar" es BLANDO; ver
-    ``GRUPOS_BLANDOS_DE_FABRICA``."""
+    grupo. "Sin clasificar" y los nombres de ``GRUPOS_BLANDOS_DE_FABRICA`` son
+    BLANDO. Además, un grupo asociado a **una sola** carrera se decide por esa
+    carrera (``CARRERAS_BLANDAS_DE_FABRICA``): así se reconocen los grupos de
+    una base vieja, que se llaman "Específicas de <Carrera>". Los grupos
+    transversales (varias carreras) quedan como dice su nombre."""
     if es_sin_clasificar or _normalizar_nombre_grupo(nombre) == "sin clasificar":
         return "BLANDO"
     if _normalizar_nombre_grupo(nombre) in GRUPOS_BLANDOS_DE_FABRICA:
         return "BLANDO"
+    if carreras_asociadas is not None and len(set(carreras_asociadas)) == 1:
+        if next(iter(set(carreras_asociadas))) in CARRERAS_BLANDAS_DE_FABRICA:
+            return "BLANDO"
     return "DURO"
 
 

@@ -1578,12 +1578,26 @@ def _migrate_modos_de_fabrica(eng):
         if _migracion_aplicada(conn, nombre):
             conn.commit()
             return
+        carreras_por_grupo: dict[str, list[str]] = {}
+        try:
+            for gid, carrera in conn.exec_driver_sql(
+                "SELECT grupo_id, carrera_codigo FROM grupo_materia_carrera"
+            ).fetchall():
+                carreras_por_grupo.setdefault(gid, []).append(carrera)
+        except Exception:  # la tabla puede no existir en una base muy vieja
+            carreras_por_grupo = {}
         for gid, nombre_grupo, sin_clasificar in conn.exec_driver_sql(
             "SELECT id, nombre, es_sin_clasificar FROM grupo_materia"
         ).fetchall():
             conn.exec_driver_sql(
                 "UPDATE grupo_materia SET modo_asignacion = ? WHERE id = ?",
-                (modo_de_fabrica(nombre_grupo, bool(sin_clasificar)), gid),
+                (
+                    modo_de_fabrica(
+                        nombre_grupo, bool(sin_clasificar),
+                        carreras_por_grupo.get(gid, []),
+                    ),
+                    gid,
+                ),
             )
         _marcar_migracion(conn, nombre)
         conn.commit()

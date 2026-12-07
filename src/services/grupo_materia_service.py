@@ -203,7 +203,9 @@ def create_grupo(
     if es_sin_clasificar:
         _validar_unico_sin_clasificar(session, excluir_id=None)
     if modo_asignacion is None:
-        modo_asignacion = modo_de_fabrica(nombre, es_sin_clasificar)
+        modo_asignacion = modo_de_fabrica(
+            nombre, es_sin_clasificar, carreras_asociadas or [],
+        )
     _validar_modo(modo_asignacion)
 
     grupo = GrupoMateriaDB(
