@@ -271,6 +271,30 @@ def _label(instance: Any) -> str:
         return ""
 
 
+def _label_en_flush(connection, instance: Any) -> str:
+    """Como ``_label``, pero con la conexión del flush para los vínculos que
+    sólo guardan ids: el de dictado–ciclo muestra el código del dictado y no
+    su UUID (R1-05). Si el dictado ya no está, cae al rótulo de siempre."""
+    if isinstance(instance, DictadoCicloDB):
+        try:
+            # La PK compuesta está en la identidad aunque los atributos se
+            # hayan expirado o la fila ya no exista (borrado en el mismo flush).
+            identidad = inspect(instance).identity
+            dictado_id, ciclo_id = (
+                identidad if identidad else (instance.dictado_id, instance.ciclo_id)
+            )
+            fila = connection.exec_driver_sql(
+                "SELECT COALESCE(NULLIF(dictado_codigo, ''), materia_codigo) "
+                "FROM dictados WHERE id = ?",
+                (dictado_id,),
+            ).first()
+        except Exception:
+            fila = None
+        if fila and fila[0]:
+            return f"{fila[0]} en {ciclo_id}"
+    return _label(instance)
+
+
 def _entity_pk(instance: Any) -> str:
     """Devuelve la PK como string. Para bridges compuestos, une con `+`."""
     inspector = inspect(instance)
@@ -299,7 +323,7 @@ def _on_after_insert(mapper, connection, target) -> None:
         connection,
         entity_type=type(target).__name__,
         entity_id=_entity_pk(target),
-        entity_label=_label(target),
+        entity_label=_label_en_flush(connection, target),
         action="created",
     )
 
@@ -314,7 +338,7 @@ def _on_after_delete(mapper, connection, target) -> None:
         connection,
         entity_type=type(target).__name__,
         entity_id=_entity_pk(target),
-        entity_label=_label(target),
+        entity_label=_label_en_flush(connection, target),
         action="deleted",
     )
 
@@ -343,7 +367,7 @@ def _on_after_update(mapper, connection, target) -> None:
             connection,
             entity_type=type(target).__name__,
             entity_id=_entity_pk(target),
-            entity_label=_label(target),
+            entity_label=_label_en_flush(connection, target),
             action="updated",
             field=field,
             old_value=_json_safe(old),

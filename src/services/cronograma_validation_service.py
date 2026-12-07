@@ -1067,6 +1067,43 @@ def compute_validation_status(
     )
 
 
+def explicar_cronogramas_no_listos(estados: list[ValidationStatus]) -> str:
+    """Texto del aviso cuando ningún cronograma del ciclo está listo para
+    generar un plan. Distingue el problema de **contenido** (ya validado y al
+    día, pero con faltantes, conflictos o caminos imposibles: volver a validar
+    no lo arregla) del que se resuelve **validando** (sin validar, o con cambios
+    posteriores a la última validación)."""
+    con_problemas = [
+        e for e in estados
+        if e.validation is not None and not e.stale and e.problemas
+    ]
+    por_validar = [e for e in estados if e.validation is None or e.stale]
+    partes: list[str] = []
+    if con_problemas:
+        partes.append(
+            "Ningún cronograma del ciclo está listo para generar un plan: "
+            "tienen problemas de **contenido** (materias faltantes, "
+            "conflictos de horario o caminos de cursada imposibles). Volver "
+            "a validar no los arregla: corregí el cronograma en "
+            "**📅 Cronogramas** (o aceptá las excepciones) y recién ahí se "
+            "habilita."
+        )
+    if por_validar:
+        if con_problemas:
+            partes.append(
+                "Hay además cronogramas sin validar o con cambios posteriores: "
+                "andá a **📅 Cronogramas → ✅ Validar** para ponerlos al día."
+            )
+        else:
+            partes.append(
+                "Ningún cronograma del ciclo está validado y vigente. Andá a "
+                "**📅 Cronogramas → ✅ Validar** para habilitar uno."
+            )
+    return "\n\n".join(partes) or (
+        "Ningún cronograma del ciclo está listo para generar un plan."
+    )
+
+
 def esta_listo_para_plan(
     session: Session, schedule_id: str, ciclo_id: Optional[str] = None,
 ) -> bool:

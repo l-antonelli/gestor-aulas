@@ -466,3 +466,61 @@ class TestNuevasEntidadesDelPlan:
         ]:
             log = get_log_for_entity(session, tipo, key)
             assert any(e.action == "deleted" for e in log), tipo
+
+
+class TestEtiquetaDelVinculoDictadoCiclo:
+    """R1-05: Historial mostraba el UUID del dictado en lugar del código de la
+    materia en las altas y bajas del vínculo dictado-ciclo."""
+
+    def _dictado(self, session):
+        from datetime import date
+
+        session.add(MateriaDB(codigo="MAT101", nombre="Cálculo I"))
+        session.add(CicloDB(
+            id="2026-1C", anio=2026, numero=1,
+            fecha_inicio=date(2026, 3, 9), fecha_fin=date(2026, 7, 3),
+        ))
+        session.commit()
+        d = DictadoDB(
+            id="bda391cf-0114-4a7e-8f10-aaaaaaaaaaaa", materia_codigo="MAT101",
+            dictado_codigo="MAT101-2026-1C",
+        )
+        session.add(d)
+        session.commit()
+        return d
+
+    def _etiquetas(self, session, action):
+        from sqlmodel import select
+
+        return [
+            r.entity_label for r in session.exec(select(ChangeLogDB)).all()
+            if r.entity_type == "DictadoCicloDB" and r.action == action
+        ]
+
+    def test_el_alta_del_vinculo_usa_el_codigo_del_dictado(self, session):
+        d = self._dictado(session)
+        session.add(DictadoCicloDB(dictado_id=d.id, ciclo_id="2026-1C"))
+        session.commit()
+        assert self._etiquetas(session, "created") == ["MAT101-2026-1C en 2026-1C"]
+
+    def test_la_baja_del_vinculo_usa_el_codigo_del_dictado(self, session):
+        d = self._dictado(session)
+        link = DictadoCicloDB(dictado_id=d.id, ciclo_id="2026-1C")
+        session.add(link)
+        session.commit()
+        session.delete(link)
+        session.commit()
+        assert self._etiquetas(session, "deleted") == ["MAT101-2026-1C en 2026-1C"]
+
+    def test_borrar_el_dictado_del_ciclo_desde_el_servicio(self, session):
+        """El camino real de la app (Ciclos → borrar dictado): borra el vínculo
+        y la fila del dictado en el mismo commit."""
+        from src.services.dictado_service import borrar_dictado_de_ciclo
+
+        d = self._dictado(session)
+        session.add(DictadoCicloDB(dictado_id=d.id, ciclo_id="2026-1C"))
+        session.commit()
+        assert borrar_dictado_de_ciclo(session, "2026-1C", d.id) is True
+        etiquetas = self._etiquetas(session, "deleted")
+        assert "MAT101-2026-1C en 2026-1C" in etiquetas
+        assert not any("bda391cf" in e for e in etiquetas)

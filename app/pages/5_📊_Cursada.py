@@ -1021,6 +1021,7 @@ with tab_planes:
                         "schedule": s,
                         "badge": _st.badge,
                         "ok": _st.listo_para_plan,
+                        "estado": _st,
                     }
 
             if not _w_scheds:
@@ -1033,11 +1034,12 @@ with tab_planes:
                     sid for sid, s in _w_sched_status.items() if s["ok"]
                 ]
                 if not _w_valid_ids:
-                    st.warning(
-                        "Ningún cronograma del ciclo está validado y "
-                        "vigente. Andá a **📅 Cronogramas → ✅ "
-                        "Validar** para habilitar uno."
+                    from src.services.cronograma_validation_service import (
+                        explicar_cronogramas_no_listos,
                     )
+                    st.warning(explicar_cronogramas_no_listos([
+                        s["estado"] for s in _w_sched_status.values()
+                    ]))
                     for sid, s in _w_sched_status.items():
                         st.markdown(
                             f"- {s['badge']} — "
