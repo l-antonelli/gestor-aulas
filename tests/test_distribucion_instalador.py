@@ -463,18 +463,19 @@ def test_iss_no_deja_la_carpeta_installer_vacia_dentro_de_la_app(iss):
     assert r"\installer\*" not in excluidos, "deja la carpeta vacía (createallsubdirs)"
 
 
-def test_lanzador_usa_siempre_un_python_gestionado_por_uv(lanzador):
-    # La app no depende del Python que el usuario tenga instalado: si lo
-    # desinstala, la app sigue andando.
+def test_lanzador_usa_siempre_el_python_que_trae_la_app(lanzador):
+    # D-048: la app no depende del Python que el usuario tenga instalado. Desde
+    # D-074 ese Python viaja DENTRO de la app ({app}\\python) y uv lo usa por ruta.
     lineas = [l.strip().lower() for l in lanzador.splitlines()]
-    pref = 'set "uv_python_preference=only-managed"'
-    assert pref in lineas
-    assert lineas.index(pref) < next(i for i, l in enumerate(lineas) if l.startswith('"%uv_bin%" sync'))
+    py = 'set "uv_python=%python_exe%"'
+    assert 'set "python_exe=%~dp0python\\python.exe"' in lineas
+    assert py in lineas
+    assert lineas.index(py) < next(i for i, l in enumerate(lineas) if l.startswith('"%uv_bin%" sync'))
 
 
 def test_lanzador_no_pisa_la_preferencia_con_el_python_del_sistema(lanzador):
     assert "only-system" not in lanzador.lower()
-    assert "--no-managed-python" not in lanzador
+    assert "--system" not in lanzador.lower()
 
 
 def test_iss_limpia_la_carpeta_de_la_app_al_terminar_de_desinstalar(iss):
@@ -656,16 +657,16 @@ def test_start_bat_sigue_siendo_ascii():
 
 
 # ---------------------------------------------------------------------------
-# D-074 (tanda A): el lanzador no depende de junctions compartidas de uv
+# D-074 (tanda A): el lanzador no usa NINGUNA junction de uv
 # ---------------------------------------------------------------------------
 #
-# Error visto en la PC: "Failed to query Python interpreter ... untrusted mount
-# point (os error 448)". El venv apuntaba a la junction de versión menor que
-# uv deja en %APPDATA%\uv\python (creada por otra sesión) y Windows no confía en
-# ella. Se evita con un directorio de Pythons propio de la app y pidiendo el
-# parche exacto (el venv queda apuntando al directorio real, sin enlace).
-
-JUNCTION_MENOR = r"cpython-3.12-windows-x86_64-none"
+# Errores vistos en la PC: "Failed to query Python interpreter ... untrusted
+# mount point (os error 448)" y, al recrear el entorno, "Failed to create Python
+# minor version link directory ... os error 448". Windows no deja que uv cree ni
+# use la junction de versión menor (cpython-3.12-windows-...) y uv 0.12 no tiene
+# forma de omitirla al instalar Python. Por eso el Python viaja con la app
+# ({app}\\python, python-build-standalone) y uv lo usa por ruta, sin descargar
+# ni instalar nada (`uv python install` es lo que crea la junction).
 
 
 def _indice(lineas, empieza):
@@ -682,35 +683,41 @@ def _bloque(lineas, etiqueta):
     return bloque
 
 
-def test_lanzador_instala_los_pythons_en_una_carpeta_propia_de_la_app(lanzador):
+def test_lanzador_usa_el_python_de_la_app_por_ruta(lanzador):
     lineas = _lineas_lanzador(lanzador)
-    esperado = 'set "UV_PYTHON_INSTALL_DIR=%LOCALAPPDATA%\\GestorAulas\\python"'
-    assert esperado in lineas
-    assert lineas.index(esperado) < _indice(lineas, '"%UV_BIN%" sync')
+    sync = _indice(lineas, '"%UV_BIN%" sync')
+    for esperado in (
+        'set "PYTHON_EXE=%~dp0python\\python.exe"',
+        'set "UV_PYTHON=%PYTHON_EXE%"',
+        'set "UV_NO_MANAGED_PYTHON=1"',
+    ):
+        assert esperado in lineas, esperado
+        assert lineas.index(esperado) < sync
+
+
+def test_lanzador_nunca_descarga_ni_instala_pythons(lanzador):
+    # `uv python install` (y la descarga automática) es lo que crea la junction.
+    lineas = _lineas_lanzador(lanzador)
+    sync = _indice(lineas, '"%UV_BIN%" sync')
+    assert 'set "UV_PYTHON_DOWNLOADS=never"' in lineas
+    assert lineas.index('set "UV_PYTHON_DOWNLOADS=never"') < sync
+    codigo = [l for l in lineas if not l.upper().startswith(("REM", "ECHO"))]
+    assert not any(re.search(r"\bpython\s+install\b", l, re.I) for l in codigo)
+    assert not any("UV_PYTHON_INSTALL_DIR" in l or "UV_PYTHON_PREFERENCE" in l for l in codigo)
 
 
 def test_lanzador_no_usa_la_carpeta_de_pythons_compartida_de_uv(lanzador):
-    # La carpeta por defecto (%APPDATA%\uv\python) puede tener junctions de
-    # otras sesiones; el lanzador no la usa ni la toca.
     codigo = [l for l in _lineas_lanzador(lanzador) if not l.upper().startswith(("REM", "ECHO"))]
     assert not any("%APPDATA%" in l.upper() for l in codigo)
 
 
-def test_lanzador_pide_el_parche_exacto_de_python(lanzador):
+def test_lanzador_avisa_si_falta_el_python_de_la_app_en_vez_de_buscar_otro(lanzador):
     lineas = _lineas_lanzador(lanzador)
-    m = re.search(r'^set "PYTHON_VERSION=(\d+\.\d+\.\d+)"\s*$', lanzador, re.M)
-    assert m, "falta PYTHON_VERSION=X.Y.Z (parche exacto, sin enlace de versión menor)"
-    pedido = 'set "UV_PYTHON=%PYTHON_VERSION%"'
-    assert pedido in lineas
-    assert lineas.index(pedido) < _indice(lineas, '"%UV_BIN%" sync')
-
-
-def test_el_parche_pedido_cumple_el_requires_python_del_proyecto(lanzador):
-    pyproject = (RAIZ / "pyproject.toml").read_text(encoding="utf-8")
-    requiere = re.search(r'requires-python\s*=\s*"([^"]+)"', pyproject).group(1)
-    assert requiere == ">=3.11,<3.13"  # si cambia, revisar PYTHON_VERSION del lanzador
-    mayor, menor, _ = map(int, re.search(r'PYTHON_VERSION=(\d+\.\d+\.\d+)', lanzador).group(1).split("."))
-    assert (mayor, menor) in {(3, 11), (3, 12)}
+    assert 'if not exist "%PYTHON_EXE%" (' in lineas
+    i = lineas.index('if not exist "%PYTHON_EXE%" (')
+    bloque = "\n".join(lineas[i:i + 10])
+    assert "pause" in bloque and "exit /b 1" in bloque
+    assert "instalador" in bloque.lower()
 
 
 def test_lanzador_si_falla_el_entorno_lo_recrea_una_vez(lanzador):
@@ -737,31 +744,78 @@ def test_la_recuperacion_nunca_toca_los_datos_del_usuario(lanzador):
         assert prohibido not in bloque
 
 
-def test_la_recuperacion_quita_la_junction_de_version_menor_sin_borrar_su_contenido(lanzador):
-    # `rmdir` SIN /s sobre una junction borra el enlace y no el destino.
-    lineas = _lineas_lanzador(lanzador)
-    bloque = _bloque(lineas, ":recuperar_entorno")
-    esperado = f'if exist "%UV_PYTHON_INSTALL_DIR%\\{JUNCTION_MENOR}" rmdir "%UV_PYTHON_INSTALL_DIR%\\{JUNCTION_MENOR}"'
-    assert esperado in bloque
-
-
-def test_el_error_del_entorno_explica_el_error_448_y_que_hacer(lanzador):
+def test_el_error_del_entorno_no_promete_una_solucion_que_no_garantiza(lanzador):
     lineas = _lineas_lanzador(lanzador)
     bloque = "\n".join(_bloque(lineas, ":error_entorno"))
-    assert "448" in bloque
-    assert "untrusted mount point" in bloque
-    assert "%LOCALAPPDATA%\\GestorAulas\\python" in bloque
-    assert JUNCTION_MENOR in bloque
+    plano = bloque.lower()
+    assert "448" in bloque and "untrusted mount point" in bloque
+    # Ofrece algo para probar, pero dice que puede no alcanzar y pide el mensaje.
+    assert "puede que no" in plano or "si sigue" in plano
+    assert "copiar el mensaje" in plano
+    assert "tus datos no se tocaron" in plano
+    for promesa in ("se vuelven a crear solas", "se arregla", "se soluciona", "listo"):
+        assert promesa not in plano
     assert "pause" in bloque.splitlines()
     assert "exit /b 1" in bloque.splitlines()
-    assert "streamlit" not in bloque
+    assert "streamlit" not in plano
 
 
-def test_readme_documenta_el_python_propio_de_la_app_y_la_recuperacion(readme):
+def test_readme_documenta_el_python_que_trae_la_app_y_la_recuperacion(readme):
     plano = _plano(readme).lower()
-    assert "%localappdata%\\gestoraulas\\python" in plano
+    assert "%localappdata%\\programs\\gestoraulas\\python" in plano
     assert "448" in plano
+    assert "junction" in plano
     assert "vuelve a crear" in plano or "recrea" in plano
+
+
+# --- el Python se arma e instala junto con la app (build + .iss) -------------
+
+PBS_URL = re.compile(
+    r'PBS_URL="(https://github\.com/astral-sh/python-build-standalone/releases/download/'
+    r'(\d{8})/cpython-(\d+\.\d+\.\d+)(?:%2B|\+)\2-x86_64-pc-windows-msvc-install_only_stripped\.tar\.gz)"'
+)
+
+
+def test_build_baja_python_standalone_de_windows_x64_fijado_por_version_y_sha256(build):
+    m = PBS_URL.search(build)
+    assert m, "falta PBS_URL fijada a una release de python-build-standalone (Windows x64)"
+    assert re.search(r'PBS_SHA256="[0-9a-f]{64}"', build)
+    assert re.search(r"sha256sum|shasum -a 256", build)
+    assert "UV_PYTHON_INSTALL_MIRROR" not in build
+
+
+def test_build_el_python_pedido_cumple_el_requires_python_del_proyecto(build):
+    pyproject = (RAIZ / "pyproject.toml").read_text(encoding="utf-8")
+    assert re.search(r'requires-python\s*=\s*">=3\.11,<3\.13"', pyproject), \
+        "si cambia requires-python, revisar el Python que trae el instalador"
+    mayor, menor, _ = map(int, PBS_URL.search(build).group(3).split("."))
+    assert (mayor, menor) in {(3, 11), (3, 12)}
+
+
+def test_build_pone_el_python_en_el_staging_despues_de_armar_el_zip(build):
+    # build_portable_zip.sh no se toca y el ZIP portable no lleva este Python.
+    assert build.index('scripts/build_portable_zip.sh "$VERSION"') < build.index("dist/gestor-aulas/python")
+    assert 'python/python.exe' in build
+    assert build.index("python/python.exe") < build.index("Compilando $ISS")
+
+
+def test_build_falla_si_el_python_descargado_no_coincide_con_el_hash(build):
+    assert 'ACTUAL" != "$PBS_SHA256"' in build
+    bloque = build[build.index('ACTUAL" != "$PBS_SHA256"'):]
+    cuerpo = bloque.split("\nfi", 1)[0]
+    assert "no coincide" in cuerpo
+    assert "exit 1" in cuerpo
+
+
+def test_iss_borra_el_python_viejo_de_la_app_antes_de_instalar(iss):
+    assert re.search(r'^Type: filesandordirs; Name: "\{app\}\\python"', iss, re.M)
+
+
+def test_iss_instala_el_python_de_la_app_con_el_resto_del_staging(iss):
+    # `python\` viaja dentro de dist\gestor-aulas\*: no debe excluirse.
+    m = re.search(r'Excludes:\s*"([^"]*)"', iss)
+    assert m
+    assert r"\python" not in m.group(1).split(",")
 
 
 # ---------------------------------------------------------------------------

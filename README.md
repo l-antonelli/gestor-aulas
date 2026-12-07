@@ -88,14 +88,15 @@ guarda antes la base actual en `data\backups\` como
 y recién después la reemplaza. Si no hay base previa no pregunta, y una
 instalación silenciosa (`/SILENT`, `/VERYSILENT`) siempre conserva los datos.
 
-**Python propio de la app.** La app instalada usa su propio Python,
-guardado en `%LOCALAPPDATA%\GestorAulas\python` (no el de uv de otros
-programas ni el que haya instalado el usuario). Si al abrirla falla la
-preparación del entorno, el lanzador lo vuelve a crear una vez, solo; los
-datos no se tocan. Si sigue fallando con `os error 448` (*untrusted mount
-point*), Windows no confía en un acceso directo de carpeta de Python: cerrar
-la ventana, borrar `%LOCALAPPDATA%\GestorAulas\python` y la carpeta `.venv`
-de la app, y abrirla de nuevo.
+**Python propio de la app.** El instalador trae su propio Python
+(`%LOCALAPPDATA%\Programs\GestorAulas\python`, de python-build-standalone)
+y el lanzador lo usa por ruta: no descarga ni instala ningún Python. Así la app
+no depende del que tenga el usuario ni de la *junction* (carpeta enlazada) que
+uv crea al instalar Python, que en algunas PC Windows rechaza con
+`os error 448` (*untrusted mount point*). Si al abrirla falla la preparación
+del entorno, el lanzador recrea el `.venv` una vez, solo; los datos no se
+tocan. Si aun así falla, el cartel final dice qué probar y pide copiar el
+mensaje.
 
 **Problema conocido.** Al desinstalar, en algunas PC queda la carpeta
 vacía `%LOCALAPPDATA%\Programs\GestorAulas` (sin archivos adentro):
@@ -278,11 +279,16 @@ versión, la lee de `pyproject.toml`.
 | Pieza | Qué hace |
 |---|---|
 | `installer/gestor-aulas.iss` | Instalación por usuario, acceso directo y desinstalador. El `AppId` **no se cambia nunca**: es lo que hace que una versión nueva actualice a la anterior. |
-| `installer/lanzador.bat` | Lo que abre el acceso directo. Fija `DATABASE_URL` hacia `%LOCALAPPDATA%\GestorAulas\data\database.db` y copia ahí la base inicial sólo si no existe. Usa un Python propio en `%LOCALAPPDATA%\GestorAulas\python` (con el parche exacto de `PYTHON_VERSION`, para que el venv no dependa de la junction de versión menor de uv) y, si `uv sync` falla, recrea el `.venv` una vez. `start.bat` no se usa en la versión instalada. |
+| `installer/lanzador.bat` | Lo que abre el acceso directo. Fija `DATABASE_URL` hacia `%LOCALAPPDATA%\GestorAulas\data\database.db` y copia ahí la base inicial sólo si no existe. Usa el Python que trae la app (`python\python.exe`, por ruta y sin descargas) y, si `uv sync` falla, recrea el `.venv` una vez. `start.bat` no se usa en la versión instalada. |
 | `.github/workflows/release-instalador.yml` | Al publicar una release arma el `.exe` y lo sube como asset; también se puede correr a mano desde *Actions* (queda como artefacto). |
 
 Notas para quien mantenga esto:
 
+- `build_installer.sh` baja el Python que trae la app (python-build-standalone,
+  Windows x64) fijado por URL y SHA256, y lo deja en `dist/gestor-aulas/python`
+  después de armar el ZIP (el ZIP portable no lo lleva). Para cambiar de parche:
+  nueva URL y hash (están en `SHA256SUMS` de la release) en `PBS_URL` y
+  `PBS_SHA256`, respetando el `requires-python` de `pyproject.toml`.
 - El tag de la release tiene que coincidir con la versión de
   `pyproject.toml` (`vX.Y.Z`); el workflow lo verifica y falla si no.
 - El código **no se firma**: SmartScreen avisa en la primera instalación

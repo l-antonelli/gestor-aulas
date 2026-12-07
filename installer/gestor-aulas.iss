@@ -58,6 +58,8 @@ Type: filesandordirs; Name: "{app}\app"
 Type: filesandordirs; Name: "{app}\src"
 Type: filesandordirs; Name: "{app}\scripts"
 Type: filesandordirs; Name: "{app}\project"
+; Python que trae la app (D-074): se reemplaza entero para no mezclar versiones.
+Type: filesandordirs; Name: "{app}\python"
 
 [Icons]
 Name: "{autoprograms}\Gestor de Aulas"; Filename: "{app}\lanzador.bat"; WorkingDir: "{app}"; Comment: "Sistema de Gestión de Aulas"
