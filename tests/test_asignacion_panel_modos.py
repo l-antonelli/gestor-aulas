@@ -205,3 +205,17 @@ class TestValoresDeFabricaDelInforme:
         assert toggles["asig_forzar_misma_sede"] is True
         assert toggles["asig_respetar"] is True
         assert toggles["asig_strict_r5"] is True
+
+
+class TestDescartarEnElEditorDeGrupo:
+    """H4 (D-067): "↺ Descartar" también revierte el radio "Modo al asignar"."""
+
+    def test_descartar_vuelve_el_radio_al_modo_guardado(self, tmp_path):
+        db = str(tmp_path / "db.sqlite")
+        at = AppTest.from_function(_script_editor, args=(db,), default_timeout=60)
+        at.run()
+        next(r for r in at.radio if r.key == "grupo_modo_g-duro").set_value("BLANDO").run()
+        assert next(r for r in at.radio if r.key == "grupo_modo_g-duro").value == "BLANDO"
+        next(b for b in at.button if b.key == "reset_g-duro").click().run()
+        assert not at.exception
+        assert next(r for r in at.radio if r.key == "grupo_modo_g-duro").value == "DURO"

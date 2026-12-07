@@ -597,6 +597,7 @@ def _render_editor_grupo(
             ):
                 st.session_state.pop(blandas_order_key, None)
                 st.session_state.pop(blandas_source_key, None)
+                st.session_state.pop(f"grupo_modo_{grupo.id}", None)
                 st.rerun()
         with col_delete:
             tiene_materias = _grupo_tiene_materias(session, grupo.id)
