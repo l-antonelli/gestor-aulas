@@ -121,6 +121,8 @@ conserva todo.
     app/                Código de la aplicación
     src/                Código de soporte
     data/               Base de datos SQLite con datos precargados
+      ejemplos/         Base de ejemplo con una asignación de aulas ya
+                        corrida (cerrar la app y copiarla sobre database.db)
     bin/                Binarios de uv (gestor de dependencias)
     pyproject.toml      Configuración del proyecto
     uv.lock             Lock de versiones de dependencias

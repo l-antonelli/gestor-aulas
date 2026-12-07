@@ -450,3 +450,35 @@ class TestConCorrida:
     def test_se_niega_a_escribir_en_data_database_db(self, sin_corrida):
         with pytest.raises(ValueError, match="data/database.db"):
             cbd.derivar_con_corrida(sin_corrida, REPO / "data" / "database.db")
+
+
+class TestBasesVersionadas:
+    """Las dos bases que viajan en el repo (D-070) cumplen las invariantes.
+
+    No exigen estar en la versión actual de la app: al subir de versión la app
+    las migra al abrirlas (con respaldo previo); lo que importa es que sigan
+    limpias y que nunca estén en una versión más nueva que la app."""
+
+    def test_la_base_principal_es_la_sin_corrida(self):
+        resumen = cbd.verificar(
+            REPO / "data" / "database.db", con_corrida=False,
+            exigir_version_actual=False,
+        )
+        assert resumen["lp_runs"] == 0
+        assert resumen["horarios_con_aula"] == 0
+        assert resumen["horarios_presenciales"] == 627
+
+    def test_la_base_de_ejemplo_trae_una_corrida(self):
+        resumen = cbd.verificar(
+            REPO / "data" / "ejemplos" / "database_con_corrida.db",
+            con_corrida=True, exigir_version_actual=False,
+        )
+        assert resumen["lp_runs"] == 1
+        assert resumen["horarios_con_aula"] == resumen["horarios_presenciales"] == 627
+
+    def test_ninguna_esta_en_una_version_mas_nueva_que_la_app(self):
+        from src.database import respaldo
+        actual = respaldo.codigo_de_version(respaldo.version_de_la_app())
+        for ruta in (REPO / "data" / "database.db",
+                     REPO / "data" / "ejemplos" / "database_con_corrida.db"):
+            assert _uno(ruta, "pragma user_version") <= actual, ruta.name

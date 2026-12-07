@@ -338,9 +338,13 @@ def derivar_con_corrida(sin_corrida: Path, destino: Path) -> dict:
 
 def verificar(
     path: Path, *, con_corrida: bool, nombres: Nombres | None = None,
+    exigir_version_actual: bool = True,
 ) -> dict:
     """Comprueba las invariantes de la base limpia y devuelve un resumen.
-    Levanta ``AssertionError`` con el nombre de lo que está mal."""
+    Levanta ``AssertionError`` con el nombre de lo que está mal.
+
+    ``exigir_version_actual=False`` acepta una base de una versión anterior de
+    la app (la app la migra al abrirla), para las bases que viajan en el repo."""
     from src.database import respaldo
     from src.database.models import modo_de_fabrica
 
@@ -352,8 +356,12 @@ def verificar(
 
         assert con.execute("PRAGMA foreign_key_check").fetchall() == [], \
             "foreign_key_check con filas"
-        assert n("PRAGMA user_version") == respaldo.codigo_de_version(
-            respaldo.version_de_la_app()), "user_version distinto de la app"
+        actual = respaldo.codigo_de_version(respaldo.version_de_la_app())
+        version = n("PRAGMA user_version")
+        if exigir_version_actual:
+            assert version == actual, "user_version distinto de la app"
+        else:
+            assert version <= actual, "user_version más nuevo que la app"
         assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok", \
             "integrity_check"
         assert n("SELECT count(*) FROM dictados WHERE virtual IS NOT NULL") == 0, \
