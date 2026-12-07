@@ -79,6 +79,15 @@ anterior (una versión nueva vuelve a migrarla al arrancar).
 Los respaldos viven junto a la base: al desinstalar, si se elige borrar
 la base, también se borran los respaldos.
 
+**Datos al instalar.** Si ya existe una base en
+`%LOCALAPPDATA%\GestorAulas\data\database.db` (una actualización o una
+reinstalación), el asistente pregunta qué hacer con ella: **Conservar mis
+datos** (opción por defecto) o **Empezar con la base nueva**; esta última
+guarda antes la base actual en `data\backups\` como
+`database_antes-de-reinstalar_<fecha>_<hora>.db` (esa copia no se borra sola)
+y recién después la reemplaza. Si no hay base previa no pregunta, y una
+instalación silenciosa (`/SILENT`, `/VERYSILENT`) siempre conserva los datos.
+
 **Python propio de la app.** La app instalada usa su propio Python,
 guardado en `%LOCALAPPDATA%\GestorAulas\python` (no el de uv de otros
 programas ni el que haya instalado el usuario). Si al abrirla falla la

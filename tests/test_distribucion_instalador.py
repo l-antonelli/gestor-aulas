@@ -762,3 +762,100 @@ def test_readme_documenta_el_python_propio_de_la_app_y_la_recuperacion(readme):
     assert "%localappdata%\\gestoraulas\\python" in plano
     assert "448" in plano
     assert "vuelve a crear" in plano or "recrea" in plano
+
+
+# ---------------------------------------------------------------------------
+# D-074 (tanda B): al instalar, si ya hay una base, el asistente pregunta
+# ---------------------------------------------------------------------------
+
+
+def _codigo_iss(iss):
+    return re.split(r"^\[Code\]", iss, flags=re.M)[1]
+
+
+def _procedimiento(iss, nombre):
+    m = re.search(rf"^(?:procedure|function)\s+{nombre}\b.*?^end;", _codigo_iss(iss), re.S | re.M | re.I)
+    assert m, f"falta {nombre} en el [Code] del .iss"
+    return m.group(0)
+
+
+def test_iss_define_la_ruta_de_la_base_igual_que_el_lanzador(iss, lanzador):
+    assert r"{localappdata}\GestorAulas\data\database.db" in _codigo_iss(iss)
+    assert r"%LOCALAPPDATA%\GestorAulas\data" in lanzador
+
+
+def test_iss_pregunta_conservar_o_empezar_de_nuevo_con_conservar_por_defecto(iss):
+    codigo = _procedimiento(iss, "InitializeWizard")
+    assert "CreateInputOptionPage" in codigo
+    # Radios (exclusivo, sin lista): una sola opción elegida.
+    assert re.search(r"CreateInputOptionPage\([^;]*True,\s*False\)", codigo)
+    assert "Conservar mis datos" in codigo
+    assert "Empezar con la base nueva" in codigo
+    assert codigo.index("Conservar mis datos") < codigo.index("Empezar con la base nueva")
+    assert re.search(r"Values\[0\]\s*:=\s*True", codigo), "el valor por defecto es conservar"
+
+
+def test_iss_solo_pregunta_si_hay_base_previa_y_no_es_silencioso(iss):
+    codigo = _procedimiento(iss, "InitializeWizard")
+    condicion = codigo[: codigo.index("CreateInputOptionPage")]
+    assert "FileExists" in condicion
+    assert "WizardSilent" in condicion
+    assert re.search(r"FileExists\(.*\)\s+and\s+not\s+WizardSilent", condicion, re.I)
+
+
+def test_iss_la_pagina_avisa_que_la_base_actual_se_guarda_como_copia(iss):
+    codigo = _procedimiento(iss, "InitializeWizard")
+    assert "copia" in codigo.lower()
+    assert r"data\backups" in codigo
+
+
+def test_iss_base_nueva_guarda_la_copia_antes_de_borrar_la_base(iss):
+    codigo = _procedimiento(iss, "CurStepChanged")
+    assert "ssInstall" in codigo
+    assert codigo.index("FileCopy") < codigo.index("DeleteFile"), "primero la copia, después el borrado"
+    # Si la copia falla no se borra nada.
+    assert re.search(r"if\s+FileCopy\(", codigo, re.I) or re.search(r"CopiaOk\s*:=\s*FileCopy\(", codigo, re.I)
+    assert "ForceDirectories" in codigo and r"data\backups" in codigo
+
+
+def test_iss_base_nueva_solo_si_el_usuario_la_eligio(iss):
+    codigo = _procedimiento(iss, "CurStepChanged")
+    assert "PaginaDatos" in codigo
+    assert re.search(r"Values\[1\]", codigo), "sólo la opción 'Empezar con la base nueva' borra"
+    assert "<> nil" in codigo or "Assigned(" in codigo, "sin base previa la página no existe"
+
+
+def test_iss_la_copia_no_se_llama_como_los_respaldos_que_rota_la_app(iss):
+    # respaldo.py rota sólo `database_pre-v*.db`: la copia del instalador no
+    # puede coincidir con ese patrón o se borraría sola.
+    codigo = _procedimiento(iss, "CurStepChanged")
+    assert "database_antes-de-reinstalar_" in codigo
+    assert "database_pre-v" not in codigo
+
+
+def test_iss_base_nueva_borra_tambien_los_archivos_auxiliares_de_sqlite(iss):
+    # Un -journal viejo junto a una base nueva podría "recuperarla" mal.
+    codigo = _procedimiento(iss, "CurStepChanged")
+    for sufijo in ("-journal", "-wal", "-shm"):
+        assert sufijo in codigo
+
+
+def test_iss_base_nueva_nunca_borra_la_carpeta_de_datos_ni_los_respaldos(iss):
+    codigo = _procedimiento(iss, "CurStepChanged")
+    assert "DelTree" not in codigo
+    assert "DelayDeleteFile" not in codigo
+    assert len(re.findall(r"DeleteFile\(", codigo)) == 4  # base + 3 auxiliares
+
+
+def test_iss_avisa_si_no_pudo_guardar_la_copia_y_conserva_la_base(iss):
+    codigo = _procedimiento(iss, "CurStepChanged")
+    assert "MsgBox" in codigo
+    assert "se conservan tus datos" in codigo.lower() or "se conserva" in codigo.lower()
+
+
+def test_readme_documenta_la_pregunta_de_datos_del_instalador(readme):
+    plano = _plano(readme).lower()
+    assert "conservar mis datos" in plano
+    assert "empezar con la base nueva" in plano
+    assert "data\\backups" in plano
+    assert "silenciosa" in plano
