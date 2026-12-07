@@ -79,6 +79,15 @@ anterior (una versión nueva vuelve a migrarla al arrancar).
 Los respaldos viven junto a la base: al desinstalar, si se elige borrar
 la base, también se borran los respaldos.
 
+**Python propio de la app.** La app instalada usa su propio Python,
+guardado en `%LOCALAPPDATA%\GestorAulas\python` (no el de uv de otros
+programas ni el que haya instalado el usuario). Si al abrirla falla la
+preparación del entorno, el lanzador lo vuelve a crear una vez, solo; los
+datos no se tocan. Si sigue fallando con `os error 448` (*untrusted mount
+point*), Windows no confía en un acceso directo de carpeta de Python: cerrar
+la ventana, borrar `%LOCALAPPDATA%\GestorAulas\python` y la carpeta `.venv`
+de la app, y abrirla de nuevo.
+
 **Problema conocido.** Al desinstalar, en algunas PC queda la carpeta
 vacía `%LOCALAPPDATA%\Programs\GestorAulas` (sin archivos adentro):
 Windows la mantiene tomada y el desinstalador no puede borrarla. No
@@ -260,7 +269,7 @@ versión, la lee de `pyproject.toml`.
 | Pieza | Qué hace |
 |---|---|
 | `installer/gestor-aulas.iss` | Instalación por usuario, acceso directo y desinstalador. El `AppId` **no se cambia nunca**: es lo que hace que una versión nueva actualice a la anterior. |
-| `installer/lanzador.bat` | Lo que abre el acceso directo. Fija `DATABASE_URL` hacia `%LOCALAPPDATA%\GestorAulas\data\database.db` y copia ahí la base inicial sólo si no existe. `start.bat` no se usa en la versión instalada. |
+| `installer/lanzador.bat` | Lo que abre el acceso directo. Fija `DATABASE_URL` hacia `%LOCALAPPDATA%\GestorAulas\data\database.db` y copia ahí la base inicial sólo si no existe. Usa un Python propio en `%LOCALAPPDATA%\GestorAulas\python` (con el parche exacto de `PYTHON_VERSION`, para que el venv no dependa de la junction de versión menor de uv) y, si `uv sync` falla, recrea el `.venv` una vez. `start.bat` no se usa en la versión instalada. |
 | `.github/workflows/release-instalador.yml` | Al publicar una release arma el `.exe` y lo sube como asset; también se puede correr a mano desde *Actions* (queda como artefacto). |
 
 Notas para quien mantenga esto:

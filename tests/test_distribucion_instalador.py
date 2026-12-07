@@ -653,3 +653,112 @@ def test_start_command_migra_despues_de_sync_y_antes_de_abrir_la_app():
 
 def test_start_bat_sigue_siendo_ascii():
     (RAIZ / "start.bat").read_bytes().decode("ascii")
+
+
+# ---------------------------------------------------------------------------
+# D-074 (tanda A): el lanzador no depende de junctions compartidas de uv
+# ---------------------------------------------------------------------------
+#
+# Error visto en la PC: "Failed to query Python interpreter ... untrusted mount
+# point (os error 448)". El venv apuntaba a la junction de versión menor que
+# uv deja en %APPDATA%\uv\python (creada por otra sesión) y Windows no confía en
+# ella. Se evita con un directorio de Pythons propio de la app y pidiendo el
+# parche exacto (el venv queda apuntando al directorio real, sin enlace).
+
+JUNCTION_MENOR = r"cpython-3.12-windows-x86_64-none"
+
+
+def _indice(lineas, empieza):
+    return next(i for i, l in enumerate(lineas) if l.lower().startswith(empieza.lower()))
+
+
+def _bloque(lineas, etiqueta):
+    inicio = lineas.index(etiqueta)
+    bloque = []
+    for l in lineas[inicio + 1:]:
+        if l.startswith(":"):
+            break
+        bloque.append(l)
+    return bloque
+
+
+def test_lanzador_instala_los_pythons_en_una_carpeta_propia_de_la_app(lanzador):
+    lineas = _lineas_lanzador(lanzador)
+    esperado = 'set "UV_PYTHON_INSTALL_DIR=%LOCALAPPDATA%\\GestorAulas\\python"'
+    assert esperado in lineas
+    assert lineas.index(esperado) < _indice(lineas, '"%UV_BIN%" sync')
+
+
+def test_lanzador_no_usa_la_carpeta_de_pythons_compartida_de_uv(lanzador):
+    # La carpeta por defecto (%APPDATA%\uv\python) puede tener junctions de
+    # otras sesiones; el lanzador no la usa ni la toca.
+    codigo = [l for l in _lineas_lanzador(lanzador) if not l.upper().startswith(("REM", "ECHO"))]
+    assert not any("%APPDATA%" in l.upper() for l in codigo)
+
+
+def test_lanzador_pide_el_parche_exacto_de_python(lanzador):
+    lineas = _lineas_lanzador(lanzador)
+    m = re.search(r'^set "PYTHON_VERSION=(\d+\.\d+\.\d+)"\s*$', lanzador, re.M)
+    assert m, "falta PYTHON_VERSION=X.Y.Z (parche exacto, sin enlace de versión menor)"
+    pedido = 'set "UV_PYTHON=%PYTHON_VERSION%"'
+    assert pedido in lineas
+    assert lineas.index(pedido) < _indice(lineas, '"%UV_BIN%" sync')
+
+
+def test_el_parche_pedido_cumple_el_requires_python_del_proyecto(lanzador):
+    pyproject = (RAIZ / "pyproject.toml").read_text(encoding="utf-8")
+    requiere = re.search(r'requires-python\s*=\s*"([^"]+)"', pyproject).group(1)
+    assert requiere == ">=3.11,<3.13"  # si cambia, revisar PYTHON_VERSION del lanzador
+    mayor, menor, _ = map(int, re.search(r'PYTHON_VERSION=(\d+\.\d+\.\d+)', lanzador).group(1).split("."))
+    assert (mayor, menor) in {(3, 11), (3, 12)}
+
+
+def test_lanzador_si_falla_el_entorno_lo_recrea_una_vez(lanzador):
+    lineas = _lineas_lanzador(lanzador)
+    idx_sync = _indice(lineas, '"%UV_BIN%" sync')
+    assert lineas[idx_sync + 1].lower() == "if errorlevel 1 goto recuperar_entorno"
+    bloque = _bloque(lineas, ":recuperar_entorno")
+    texto = "\n".join(bloque).lower()
+    # Borra SOLO el .venv de la app y vuelve a sincronizar.
+    assert 'rmdir /s /q "%~dp0.venv"' in texto
+    assert len(re.findall(r"rmdir\s+/s", lanzador, re.I)) == 1, "el único borrado recursivo es el .venv"
+    assert '"%uv_bin%" sync --frozen' in texto
+    # Un solo reintento: si vuelve a fallar, va al error; si anda, sigue el arranque.
+    assert "if errorlevel 1 goto error_entorno" in texto
+    assert "goto entorno_listo" in texto
+    assert ":entorno_listo" in lineas
+    assert lineas.index(":entorno_listo") < _indice(lineas, '"%UV_BIN%" run streamlit')
+
+
+def test_la_recuperacion_nunca_toca_los_datos_del_usuario(lanzador):
+    lineas = _lineas_lanzador(lanzador)
+    bloque = "\n".join(_bloque(lineas, ":recuperar_entorno")).lower()
+    for prohibido in ("datos_dir", "db_file", "database", "del ", "move "):
+        assert prohibido not in bloque
+
+
+def test_la_recuperacion_quita_la_junction_de_version_menor_sin_borrar_su_contenido(lanzador):
+    # `rmdir` SIN /s sobre una junction borra el enlace y no el destino.
+    lineas = _lineas_lanzador(lanzador)
+    bloque = _bloque(lineas, ":recuperar_entorno")
+    esperado = f'if exist "%UV_PYTHON_INSTALL_DIR%\\{JUNCTION_MENOR}" rmdir "%UV_PYTHON_INSTALL_DIR%\\{JUNCTION_MENOR}"'
+    assert esperado in bloque
+
+
+def test_el_error_del_entorno_explica_el_error_448_y_que_hacer(lanzador):
+    lineas = _lineas_lanzador(lanzador)
+    bloque = "\n".join(_bloque(lineas, ":error_entorno"))
+    assert "448" in bloque
+    assert "untrusted mount point" in bloque
+    assert "%LOCALAPPDATA%\\GestorAulas\\python" in bloque
+    assert JUNCTION_MENOR in bloque
+    assert "pause" in bloque.splitlines()
+    assert "exit /b 1" in bloque.splitlines()
+    assert "streamlit" not in bloque
+
+
+def test_readme_documenta_el_python_propio_de_la_app_y_la_recuperacion(readme):
+    plano = _plano(readme).lower()
+    assert "%localappdata%\\gestoraulas\\python" in plano
+    assert "448" in plano
+    assert "vuelve a crear" in plano or "recrea" in plano

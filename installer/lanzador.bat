@@ -51,9 +51,21 @@ REM propio (lo baja la primera vez). Si el usuario desinstala su Python,
 REM la app sigue andando.
 set "UV_PYTHON_PREFERENCE=only-managed"
 
-"%UV_BIN%" sync --frozen
-if errorlevel 1 goto error
+REM Python propio de la app, en una carpeta propia: no se usa la carpeta
+REM compartida de uv (%APPDATA%\uv\python), que puede tener junctions creadas
+REM por otras sesiones y Windows las rechaza ("untrusted mount point", error
+REM 448). Ademas se pide el parche exacto: asi el .venv apunta al directorio
+REM real y no al enlace de version menor (cpython-3.12-...), que es la junction.
+REM Para subir de parche: cambiar PYTHON_VERSION (tiene que cumplir el
+REM requires-python de pyproject.toml).
+set "UV_PYTHON_INSTALL_DIR=%LOCALAPPDATA%\GestorAulas\python"
+set "PYTHON_VERSION=3.12.14"
+set "UV_PYTHON=%PYTHON_VERSION%"
 
+"%UV_BIN%" sync --frozen
+if errorlevel 1 goto recuperar_entorno
+
+:entorno_listo
 echo.
 echo Iniciando la aplicacion...
 echo La app se va a abrir en el navegador en http://localhost:8501
@@ -94,10 +106,33 @@ echo Copiar el mensaje de error de arriba y contactar al soporte.
 pause
 exit /b 1
 
-:error
+:recuperar_entorno
+REM Un solo reintento: se borra el entorno de la app (.venv, nunca los datos) y
+REM la junction de version menor de la carpeta de Pythons propia (rmdir SIN /s:
+REM sobre una junction borra el enlace y no el Python), y se vuelve a armar.
 echo.
-echo Hubo un problema al preparar la aplicacion.
-echo Copiar el mensaje de error de arriba y contactar al soporte.
+echo No pude preparar el entorno. Lo vuelvo a crear desde cero (una sola vez)...
+echo.
+if exist "%~dp0.venv" rmdir /s /q "%~dp0.venv"
+if exist "%UV_PYTHON_INSTALL_DIR%\cpython-3.12-windows-x86_64-none" rmdir "%UV_PYTHON_INSTALL_DIR%\cpython-3.12-windows-x86_64-none"
+"%UV_BIN%" sync --frozen
+if errorlevel 1 goto error_entorno
+goto entorno_listo
+
+:error_entorno
+echo.
+echo No pude preparar la aplicacion, ni siquiera recreando el entorno.
+echo.
+echo Si el mensaje de arriba dice "os error 448" (untrusted mount point):
+echo Windows no confia en un acceso directo de carpeta de Python. Cerra esta
+echo ventana, borra la carpeta
+echo   %LOCALAPPDATA%\GestorAulas\python
+echo (y la carpeta .venv dentro de la carpeta de la aplicacion) y volve a abrir
+echo la app: se vuelven a crear solas. Si hay un cpython-3.12-windows-x86_64-none
+echo suelto en otra carpeta de uv, tampoco hace falta.
+echo.
+echo Si es otro error, copiar el mensaje de error de arriba y contactar al soporte.
+echo Tus datos no se tocaron.
 pause
 exit /b 1
 
