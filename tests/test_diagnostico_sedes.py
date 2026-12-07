@@ -135,6 +135,18 @@ def test_la_verificacion_previa_revisa_el_margen_entre_materias_del_mismo_anio(s
     assert blando.factible
 
 
+def test_dos_comisiones_iguales_no_repiten_el_mismo_bloqueo_r11(session, ctx_r11):
+    """R1-08: dos comisiones de MA con el mismo horario daban dos bloqueos R11
+    idénticos (título y detalle) y el conteo ("25 bloqueos") inflaba la lista.
+    Es un solo problema para quien lee: se informa una vez."""
+    _add_comision_horario(session, "plan-1", "MA", "Lunes", 8, 10)
+    duro = check_factibilidad_estructural(
+        session, "plan-1", modos_por_grupo={"GA": "DURO", "GB": "DURO"})
+    r11 = [b for b in duro.bloqueos if b.codigo_regla == "R11"]
+    assert len(r11) == 1
+    assert duro.resumen_por_regla["R11"] == 1
+
+
 def test_las_pruebas_del_diagnostico_solo_buscan_factibilidad(session, ctx):
     # El diagnóstico sólo necesita saber si existe alguna asignación: con
     # objetivo nulo el resolutor para en la primera solución que

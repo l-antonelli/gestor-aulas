@@ -593,6 +593,9 @@ def check_factibilidad_estructural(
         elif a.tipo in ("teorica", "anfiteatro"):
             aulas_por_sede_teo.setdefault(a.sede_id, set()).add(a.id)
 
+    # Dos comisiones con el mismo horario dan pares distintos pero un mismo
+    # problema para quien lee: cada bloqueo R11 se informa una vez.
+    r11_vistos: set[tuple[str, str]] = set()
     for h1_id, h2_id, gap in pares_riesgo:
         h1 = horario_slot_by_id.get(h1_id)
         h2 = horario_slot_by_id.get(h2_id)
@@ -628,7 +631,7 @@ def check_factibilidad_estructural(
                     f"{anio}.º año de {carrera_nombre.get(car, car)}"
                     for car, anio, _cu in comunes
                 ) or "?")
-            reporte.bloqueos.append(Bloqueo(
+            bloqueo_r11 = Bloqueo(
                 codigo_regla="R11",
                 severidad="bloqueante",
                 titulo=(
@@ -666,7 +669,11 @@ def check_factibilidad_estructural(
                     f"materia:{h1.materia_codigo}",
                     f"materia:{h2.materia_codigo}",
                 ],
-            ))
+            )
+            clave = (bloqueo_r11.titulo, bloqueo_r11.detalle)
+            if clave not in r11_vistos:
+                r11_vistos.add(clave)
+                reporte.bloqueos.append(bloqueo_r11)
 
     # =========================================================================
     # 5. R11-camino · Camino de cursada intersede factible por grupo curricular.
