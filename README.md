@@ -207,6 +207,10 @@ El repositorio incluye una base pre-cargada en `data/database.db`
 con el catálogo actual (carreras, materias, planes de estudio,
 aulas). No hace falta cargar nada la primera vez.
 
+Además trae una **base de ejemplo** en `data/ejemplos/database_con_corrida.db`:
+la misma base con una asignación de aulas ya corrida (para ver resultados sin
+esperar al solver). Para usarla, cerrar la app y copiarla sobre `database.db`.
+
 Para reinicializarla desde los Excel de entrada en `data/input/`:
 
 ```bash
@@ -289,6 +293,7 @@ gestor-aulas/
 │   └── domain/                 Entidades inmutables con validadores
 ├── data/                       Datos
 │   ├── database.db             Base SQLite (incluida en el repo)
+│   ├── ejemplos/               Base de ejemplo con una corrida de aulas
 │   └── input/                  Excel de entrada
 ├── installer/                  Instalador de Windows (Inno Setup + lanzador)
 ├── scripts/                    Carga inicial, ZIP portable, instalador, informe y Drive
