@@ -46,14 +46,28 @@ echo Base de datos: %DB_FILE%
 echo Preparando el entorno (la primera vez tarda ~1 minuto)...
 echo.
 
-REM La app no depende del Python que tenga el usuario: uv usa siempre uno
-REM propio (lo baja la primera vez). Si el usuario desinstala su Python,
-REM la app sigue andando.
-set "UV_PYTHON_PREFERENCE=only-managed"
+REM La app no depende del Python que tenga el usuario: trae el suyo, dentro de
+REM la carpeta de la app (python\python.exe, python-build-standalone), y uv lo
+REM usa POR RUTA. Nada de `uv python install` ni descargas de Python: eso crea
+REM una junction de version menor (cpython-3.12-windows-...) que Windows rechaza
+REM en algunas PC ("untrusted mount point", error 448) y uv no permite omitirla.
+set "PYTHON_EXE=%~dp0python\python.exe"
+if not exist "%PYTHON_EXE%" (
+    echo No encuentro el Python de la aplicacion en:
+    echo   %PYTHON_EXE%
+    echo.
+    echo La instalacion parece incompleta. Volve a correr el instalador.
+    pause
+    exit /b 1
+)
+set "UV_PYTHON=%PYTHON_EXE%"
+set "UV_NO_MANAGED_PYTHON=1"
+set "UV_PYTHON_DOWNLOADS=never"
 
 "%UV_BIN%" sync --frozen
-if errorlevel 1 goto error
+if errorlevel 1 goto recuperar_entorno
 
+:entorno_listo
 echo.
 echo Iniciando la aplicacion...
 echo La app se va a abrir en el navegador en http://localhost:8501
@@ -94,10 +108,30 @@ echo Copiar el mensaje de error de arriba y contactar al soporte.
 pause
 exit /b 1
 
-:error
+:recuperar_entorno
+REM Un solo reintento: se borra el entorno de la app (.venv, nunca los datos) y
+REM se vuelve a armar. Cubre un .venv viejo que apunta a un Python que ya no
+REM se puede abrir (por ejemplo, el de una version anterior de la app).
 echo.
-echo Hubo un problema al preparar la aplicacion.
+echo No pude preparar el entorno. Lo vuelvo a crear desde cero, una sola vez...
+echo.
+if exist "%~dp0.venv" rmdir /s /q "%~dp0.venv"
+"%UV_BIN%" sync --frozen
+if errorlevel 1 goto error_entorno
+goto entorno_listo
+
+:error_entorno
+echo.
+echo No pude preparar la aplicacion, ni siquiera recreando el entorno.
+echo.
+echo Si el mensaje de arriba dice "os error 448" (untrusted mount point),
+echo Windows no dejo a uv crear o abrir una carpeta enlazada. Puede que no
+echo alcance, pero se puede probar: cerrar esta ventana, borrar la carpeta
+echo   %~dp0.venv
+echo y abrir la app de nuevo. Si sigue igual, esa no era la causa.
+echo.
 echo Copiar el mensaje de error de arriba y contactar al soporte.
+echo Tus datos no se tocaron.
 pause
 exit /b 1
 

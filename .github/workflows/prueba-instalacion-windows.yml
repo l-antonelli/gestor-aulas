@@ -1,0 +1,85 @@
+# Prueba de instalación desde cero en un Windows limpio (D-075).
+#
+# Arma el .exe en un runner de Windows (Inno Setup por Chocolatey; el staging lo
+# arma scripts/build_installer.sh dentro de MSYS2, que trae rsync/zip/unzip) y
+# corre scripts/prueba_instalacion_windows.ps1: instala en silencio, abre la app
+# hasta que responde, verifica la migración y la copia automática, reinstala en
+# silencio y exige que los datos sigan, prueba /BASENUEVA=1 y desinstala.
+#
+# Corre a mano (Actions → Run workflow), en los PRs que tocan el instalador y
+# como paso previo de release-instalador.yml (workflow_call), que sólo publica el
+# .exe (artefacto `instalador-windows`) si esta prueba pasó. Este workflow nunca
+# publica nada ni usa secretos.
+
+name: Prueba de instalación en Windows
+
+on:
+  workflow_dispatch:
+  workflow_call:
+  pull_request:
+    paths:
+      - installer/**
+      - scripts/build_installer.sh
+      - scripts/prueba_instalacion_windows.ps1
+      - .github/workflows/prueba-instalacion-windows.yml
+      - pyproject.toml
+      - uv.lock
+
+permissions:
+  contents: read
+
+jobs:
+  instalacion:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instalar Inno Setup
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y
+          $iscc = Get-ChildItem 'C:\Program Files*\Inno Setup*\ISCC.exe' | Select-Object -First 1
+          if (-not $iscc) { throw 'No encuentro ISCC.exe después de instalar Inno Setup' }
+          Add-Content -Path $env:GITHUB_PATH -Value $iscc.DirectoryName
+          Write-Host "Inno Setup: $($iscc.FullName)"
+
+      - name: Instalar las herramientas del staging (MSYS2)
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MSYS
+          update: false
+          path-type: inherit
+          install: >-
+            rsync
+            zip
+            unzip
+            curl
+
+      - name: Armar el instalador (build_installer.sh con iscc de Windows)
+        shell: msys2 {0}
+        env:
+          # iscc recibe /DAppVersion=...: MSYS2 lo tomaría por una ruta.
+          MSYS2_ARG_CONV_EXCL: '*'
+        run: scripts/build_installer.sh
+
+      - name: Guardar el instalador como artefacto
+        uses: actions/upload-artifact@v4
+        with:
+          name: instalador-windows
+          path: dist/Instalar-GestorAulas-v*.exe
+          if-no-files-found: error
+
+      - name: Probar la instalación desde cero
+        shell: pwsh
+        run: |
+          $exe = (Get-Item dist/Instalar-GestorAulas-v*.exe | Select-Object -First 1).FullName
+          ./scripts/prueba_instalacion_windows.ps1 -Instalador $exe
+
+      - name: Guardar los logs de la prueba
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-prueba-instalacion
+          path: ${{ runner.temp }}/prueba-instalacion
+          if-no-files-found: warn

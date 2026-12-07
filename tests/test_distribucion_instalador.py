@@ -231,15 +231,26 @@ def test_workflow_corre_al_publicar_una_release_y_a_mano(wf):
     assert re.search(r"^\s+workflow_dispatch:", wf, re.M)
 
 
-def test_workflow_permite_subir_assets_a_la_release(wf):
-    assert re.search(r"permissions:\s*\n\s+contents:\s*write", wf)
+def test_workflow_permite_subir_assets_a_la_release_solo_en_el_job_que_publica(wf):
+    # Permisos mínimos: el resto del workflow (build y prueba) sólo lee.
+    assert re.search(r"^permissions:\s*\n\s+contents:\s*read", wf, re.M)
+    assert len(re.findall(r"contents:\s*write", wf)) == 1
+    publicar = wf[wf.index("  publicar:"):]
+    assert re.search(r"permissions:\s*\n\s+contents:\s*write", publicar)
 
 
-def test_workflow_arma_el_instalador_con_el_script_del_repo(wf):
-    # Ubuntu + Docker/Wine: es el camino de build verificado, y los runners
-    # de Windows no traen rsync (que usa build_portable_zip.sh).
-    assert "runs-on: ubuntu-latest" in wf
-    assert "scripts/build_installer.sh" in wf
+def test_workflow_arma_y_prueba_el_instalador_en_windows_antes_de_publicar(wf):
+    # C4 (D-076): ya no se compila con Docker/Wine en Ubuntu. El .exe sale del
+    # workflow de prueba (Windows limpio) y se publica sólo si esa prueba pasó.
+    assert "uses: ./.github/workflows/prueba-instalacion-windows.yml" in wf
+    assert re.search(r"publicar:\s*\n\s+needs:\s*\[?\s*prueba", wf)
+    assert "docker" not in wf.lower() and "wine" not in wf.lower()
+    assert "amake/innosetup" not in wf
+
+
+def test_workflow_publica_el_mismo_exe_que_paso_la_prueba(wf):
+    assert "actions/download-artifact@v4" in wf
+    assert re.search(r"name:\s*instalador-windows", wf)
 
 
 def test_workflow_no_interpola_datos_del_evento_dentro_de_run(wf):
@@ -250,21 +261,30 @@ def test_workflow_no_interpola_datos_del_evento_dentro_de_run(wf):
             assert re.match(r"\s*(TAG:|- name:|if:)", linea), linea
 
 
-def test_workflow_verifica_que_el_tag_coincide_con_la_version(wf):
+def test_workflow_verifica_que_el_tag_coincide_con_la_version_antes_de_armar(wf):
     assert "pyproject.toml" in wf
     assert re.search(r'\[\s*"v\$VERSION"\s*=\s*"\$TAG"\s*\]', wf)
+    assert wf.index("pyproject.toml") < wf.index("uses: ./.github/workflows/prueba-instalacion-windows.yml")
+    assert re.search(r"prueba:\s*\n\s+needs:\s*\[?\s*verificar", wf)
 
 
 def test_workflow_sube_el_exe_a_la_release_solo_en_eventos_de_release(wf):
     assert "if: github.event_name == 'release'" in wf
     assert re.search(r"gh release upload\s+\"\$TAG\"\s+dist/Instalar-GestorAulas-v\*\.exe\s+--clobber", wf)
+    # El job de verificación no puede quedar "skipped" y dejar sin correr la prueba.
+    verificar = wf[wf.index("  verificar:"):wf.index("  prueba:")]
+    assert not re.search(r"^\s{4}if:", verificar, re.M)
 
 
 def test_workflow_acciones_fijadas_a_una_version_mayor(wf):
     usos = re.findall(r"uses:\s*(\S+)", wf)
     assert usos, "no usa ninguna acción"
     for uso in usos:
-        assert re.fullmatch(r"[\w./-]+@v\d+", uso), uso
+        assert uso.startswith("./.github/workflows/") or re.fullmatch(r"[\w./-]+@v\d+", uso), uso
+
+
+def test_prueba_workflow_tambien_se_puede_llamar_desde_otro_workflow(wf_prueba):
+    assert re.search(r"^\s+workflow_call:", wf_prueba, re.M)
 
 
 # ---------------------------------------------------------------------------
@@ -382,14 +402,6 @@ def test_build_fija_la_imagen_de_docker_por_digest(build):
     assert "innosetup:innosetup7" not in build.replace("# ", "#").split("INNOSETUP_IMAGE=")[1].splitlines()[0]
 
 
-def test_workflow_fija_la_misma_imagen_por_digest_que_el_script(build, wf):
-    en_script = DIGEST.search(build).group(0)
-    en_wf = DIGEST.search(wf)
-    assert en_wf, "el workflow debe fijar la imagen por digest"
-    assert en_wf.group(0) == en_script
-    assert re.search(r"INNOSETUP_IMAGE:\s*" + re.escape(en_script), wf)
-
-
 # ---------------------------------------------------------------------------
 # D-036: respaldo automático previo a migrar (lo implementa el worker migraciones)
 # ---------------------------------------------------------------------------
@@ -463,18 +475,19 @@ def test_iss_no_deja_la_carpeta_installer_vacia_dentro_de_la_app(iss):
     assert r"\installer\*" not in excluidos, "deja la carpeta vacía (createallsubdirs)"
 
 
-def test_lanzador_usa_siempre_un_python_gestionado_por_uv(lanzador):
-    # La app no depende del Python que el usuario tenga instalado: si lo
-    # desinstala, la app sigue andando.
+def test_lanzador_usa_siempre_el_python_que_trae_la_app(lanzador):
+    # D-048: la app no depende del Python que el usuario tenga instalado. Desde
+    # D-074 ese Python viaja DENTRO de la app ({app}\\python) y uv lo usa por ruta.
     lineas = [l.strip().lower() for l in lanzador.splitlines()]
-    pref = 'set "uv_python_preference=only-managed"'
-    assert pref in lineas
-    assert lineas.index(pref) < next(i for i, l in enumerate(lineas) if l.startswith('"%uv_bin%" sync'))
+    py = 'set "uv_python=%python_exe%"'
+    assert 'set "python_exe=%~dp0python\\python.exe"' in lineas
+    assert py in lineas
+    assert lineas.index(py) < next(i for i, l in enumerate(lineas) if l.startswith('"%uv_bin%" sync'))
 
 
 def test_lanzador_no_pisa_la_preferencia_con_el_python_del_sistema(lanzador):
     assert "only-system" not in lanzador.lower()
-    assert "--no-managed-python" not in lanzador
+    assert "--system" not in lanzador.lower()
 
 
 def test_iss_limpia_la_carpeta_de_la_app_al_terminar_de_desinstalar(iss):
@@ -653,3 +666,511 @@ def test_start_command_migra_despues_de_sync_y_antes_de_abrir_la_app():
 
 def test_start_bat_sigue_siendo_ascii():
     (RAIZ / "start.bat").read_bytes().decode("ascii")
+
+
+# ---------------------------------------------------------------------------
+# D-074 (tanda A): el lanzador no usa NINGUNA junction de uv
+# ---------------------------------------------------------------------------
+#
+# Errores vistos en la PC: "Failed to query Python interpreter ... untrusted
+# mount point (os error 448)" y, al recrear el entorno, "Failed to create Python
+# minor version link directory ... os error 448". Windows no deja que uv cree ni
+# use la junction de versión menor (cpython-3.12-windows-...) y uv 0.12 no tiene
+# forma de omitirla al instalar Python. Por eso el Python viaja con la app
+# ({app}\\python, python-build-standalone) y uv lo usa por ruta, sin descargar
+# ni instalar nada (`uv python install` es lo que crea la junction).
+
+
+def _indice(lineas, empieza):
+    return next(i for i, l in enumerate(lineas) if l.lower().startswith(empieza.lower()))
+
+
+def _bloque(lineas, etiqueta):
+    inicio = lineas.index(etiqueta)
+    bloque = []
+    for l in lineas[inicio + 1:]:
+        if l.startswith(":"):
+            break
+        bloque.append(l)
+    return bloque
+
+
+def test_lanzador_usa_el_python_de_la_app_por_ruta(lanzador):
+    lineas = _lineas_lanzador(lanzador)
+    sync = _indice(lineas, '"%UV_BIN%" sync')
+    for esperado in (
+        'set "PYTHON_EXE=%~dp0python\\python.exe"',
+        'set "UV_PYTHON=%PYTHON_EXE%"',
+        'set "UV_NO_MANAGED_PYTHON=1"',
+    ):
+        assert esperado in lineas, esperado
+        assert lineas.index(esperado) < sync
+
+
+def test_lanzador_nunca_descarga_ni_instala_pythons(lanzador):
+    # `uv python install` (y la descarga automática) es lo que crea la junction.
+    lineas = _lineas_lanzador(lanzador)
+    sync = _indice(lineas, '"%UV_BIN%" sync')
+    assert 'set "UV_PYTHON_DOWNLOADS=never"' in lineas
+    assert lineas.index('set "UV_PYTHON_DOWNLOADS=never"') < sync
+    codigo = [l for l in lineas if not l.upper().startswith(("REM", "ECHO"))]
+    assert not any(re.search(r"\bpython\s+install\b", l, re.I) for l in codigo)
+    assert not any("UV_PYTHON_INSTALL_DIR" in l or "UV_PYTHON_PREFERENCE" in l for l in codigo)
+
+
+def test_lanzador_no_usa_la_carpeta_de_pythons_compartida_de_uv(lanzador):
+    codigo = [l for l in _lineas_lanzador(lanzador) if not l.upper().startswith(("REM", "ECHO"))]
+    assert not any("%APPDATA%" in l.upper() for l in codigo)
+
+
+def test_lanzador_avisa_si_falta_el_python_de_la_app_en_vez_de_buscar_otro(lanzador):
+    lineas = _lineas_lanzador(lanzador)
+    assert 'if not exist "%PYTHON_EXE%" (' in lineas
+    i = lineas.index('if not exist "%PYTHON_EXE%" (')
+    bloque = "\n".join(lineas[i:i + 10])
+    assert "pause" in bloque and "exit /b 1" in bloque
+    assert "instalador" in bloque.lower()
+
+
+def test_lanzador_si_falla_el_entorno_lo_recrea_una_vez(lanzador):
+    lineas = _lineas_lanzador(lanzador)
+    idx_sync = _indice(lineas, '"%UV_BIN%" sync')
+    assert lineas[idx_sync + 1].lower() == "if errorlevel 1 goto recuperar_entorno"
+    bloque = _bloque(lineas, ":recuperar_entorno")
+    texto = "\n".join(bloque).lower()
+    # Borra SOLO el .venv de la app y vuelve a sincronizar.
+    assert 'rmdir /s /q "%~dp0.venv"' in texto
+    assert len(re.findall(r"rmdir\s+/s", lanzador, re.I)) == 1, "el único borrado recursivo es el .venv"
+    assert '"%uv_bin%" sync --frozen' in texto
+    # Un solo reintento: si vuelve a fallar, va al error; si anda, sigue el arranque.
+    assert "if errorlevel 1 goto error_entorno" in texto
+    assert "goto entorno_listo" in texto
+    assert ":entorno_listo" in lineas
+    assert lineas.index(":entorno_listo") < _indice(lineas, '"%UV_BIN%" run streamlit')
+
+
+def test_la_recuperacion_nunca_toca_los_datos_del_usuario(lanzador):
+    lineas = _lineas_lanzador(lanzador)
+    bloque = "\n".join(_bloque(lineas, ":recuperar_entorno")).lower()
+    for prohibido in ("datos_dir", "db_file", "database", "del ", "move "):
+        assert prohibido not in bloque
+
+
+def test_el_error_del_entorno_no_promete_una_solucion_que_no_garantiza(lanzador):
+    lineas = _lineas_lanzador(lanzador)
+    bloque = "\n".join(_bloque(lineas, ":error_entorno"))
+    plano = bloque.lower()
+    assert "448" in bloque and "untrusted mount point" in bloque
+    # Ofrece algo para probar, pero dice que puede no alcanzar y pide el mensaje.
+    assert "puede que no" in plano or "si sigue" in plano
+    assert "copiar el mensaje" in plano
+    assert "tus datos no se tocaron" in plano
+    for promesa in ("se vuelven a crear solas", "se arregla", "se soluciona", "listo"):
+        assert promesa not in plano
+    assert "pause" in bloque.splitlines()
+    assert "exit /b 1" in bloque.splitlines()
+    assert "streamlit" not in plano
+
+
+def test_readme_documenta_el_python_que_trae_la_app_y_la_recuperacion(readme):
+    plano = _plano(readme).lower()
+    assert "%localappdata%\\programs\\gestoraulas\\python" in plano
+    assert "448" in plano
+    assert "junction" in plano
+    assert "vuelve a crear" in plano or "recrea" in plano
+
+
+# --- el Python se arma e instala junto con la app (build + .iss) -------------
+
+PBS_URL = re.compile(
+    r'PBS_URL="(https://github\.com/astral-sh/python-build-standalone/releases/download/'
+    r'(\d{8})/cpython-(\d+\.\d+\.\d+)(?:%2B|\+)\2-x86_64-pc-windows-msvc-install_only_stripped\.tar\.gz)"'
+)
+
+
+def test_build_baja_python_standalone_de_windows_x64_fijado_por_version_y_sha256(build):
+    m = PBS_URL.search(build)
+    assert m, "falta PBS_URL fijada a una release de python-build-standalone (Windows x64)"
+    assert re.search(r'PBS_SHA256="[0-9a-f]{64}"', build)
+    assert re.search(r"sha256sum|shasum -a 256", build)
+    assert "UV_PYTHON_INSTALL_MIRROR" not in build
+
+
+def test_build_el_python_pedido_cumple_el_requires_python_del_proyecto(build):
+    pyproject = (RAIZ / "pyproject.toml").read_text(encoding="utf-8")
+    assert re.search(r'requires-python\s*=\s*">=3\.11,<3\.13"', pyproject), \
+        "si cambia requires-python, revisar el Python que trae el instalador"
+    mayor, menor, _ = map(int, PBS_URL.search(build).group(3).split("."))
+    assert (mayor, menor) in {(3, 11), (3, 12)}
+
+
+def test_build_pone_el_python_en_el_staging_despues_de_armar_el_zip(build):
+    # build_portable_zip.sh no se toca y el ZIP portable no lleva este Python.
+    assert build.index('scripts/build_portable_zip.sh "$VERSION"') < build.index("dist/gestor-aulas/python")
+    assert 'python/python.exe' in build
+    assert build.index("python/python.exe") < build.index("Compilando $ISS")
+
+
+def test_build_falla_si_el_python_descargado_no_coincide_con_el_hash(build):
+    assert 'ACTUAL" != "$PBS_SHA256"' in build
+    bloque = build[build.index('ACTUAL" != "$PBS_SHA256"'):]
+    cuerpo = bloque.split("\nfi", 1)[0]
+    assert "no coincide" in cuerpo
+    assert "exit 1" in cuerpo
+
+
+def test_iss_borra_el_python_viejo_de_la_app_antes_de_instalar(iss):
+    assert re.search(r'^Type: filesandordirs; Name: "\{app\}\\python"', iss, re.M)
+
+
+def test_iss_instala_el_python_de_la_app_con_el_resto_del_staging(iss):
+    # `python\` viaja dentro de dist\gestor-aulas\*: no debe excluirse.
+    m = re.search(r'Excludes:\s*"([^"]*)"', iss)
+    assert m
+    assert r"\python" not in m.group(1).split(",")
+
+
+# ---------------------------------------------------------------------------
+# D-074 (tanda B): al instalar, si ya hay una base, el asistente pregunta
+# ---------------------------------------------------------------------------
+
+
+def _codigo_iss(iss):
+    return re.split(r"^\[Code\]", iss, flags=re.M)[1]
+
+
+def _procedimiento(iss, nombre):
+    m = re.search(rf"^(?:procedure|function)\s+{nombre}\b.*?^end;", _codigo_iss(iss), re.S | re.M | re.I)
+    assert m, f"falta {nombre} en el [Code] del .iss"
+    return m.group(0)
+
+
+def test_iss_define_la_ruta_de_la_base_igual_que_el_lanzador(iss, lanzador):
+    assert r"{localappdata}\GestorAulas\data\database.db" in _codigo_iss(iss)
+    assert r"%LOCALAPPDATA%\GestorAulas\data" in lanzador
+
+
+def test_iss_pregunta_conservar_o_empezar_de_nuevo_con_conservar_por_defecto(iss):
+    codigo = _procedimiento(iss, "InitializeWizard")
+    assert "CreateInputOptionPage" in codigo
+    # Radios (exclusivo, sin lista): una sola opción elegida.
+    assert re.search(r"CreateInputOptionPage\([^;]*True,\s*False\)", codigo)
+    assert "Conservar mis datos" in codigo
+    assert "Empezar con la base nueva" in codigo
+    assert codigo.index("Conservar mis datos") < codigo.index("Empezar con la base nueva")
+    assert re.search(r"Values\[0\]\s*:=\s*True", codigo), "el valor por defecto es conservar"
+
+
+def test_iss_solo_pregunta_si_hay_base_previa_y_no_es_silencioso(iss):
+    codigo = _procedimiento(iss, "InitializeWizard")
+    condicion = codigo[: codigo.index("CreateInputOptionPage")]
+    assert "FileExists" in condicion
+    assert "WizardSilent" in condicion
+    assert re.search(r"FileExists\(.*\)\s+and\s+not\s+WizardSilent", condicion, re.I)
+
+
+def test_iss_la_pagina_avisa_que_la_base_actual_se_guarda_como_copia(iss):
+    codigo = _procedimiento(iss, "InitializeWizard")
+    assert "copia" in codigo.lower()
+    assert r"data\backups" in codigo
+
+
+def test_iss_base_nueva_guarda_la_copia_antes_de_borrar_la_base(iss):
+    codigo = _procedimiento(iss, "CurStepChanged")
+    assert "ssInstall" in codigo
+    assert codigo.index("FileCopy") < codigo.index("DeleteFile"), "primero la copia, después el borrado"
+    # Si la copia falla no se borra nada.
+    assert re.search(r"if\s+FileCopy\(", codigo, re.I) or re.search(r"CopiaOk\s*:=\s*FileCopy\(", codigo, re.I)
+    assert "ForceDirectories" in codigo and r"data\backups" in codigo
+
+
+def test_iss_base_nueva_solo_si_el_usuario_la_eligio(iss):
+    elegida = _procedimiento(iss, "BaseNuevaElegida")
+    assert "PaginaDatos" in elegida
+    assert re.search(r"Values\[1\]", elegida), "sólo la opción 'Empezar con la base nueva' borra"
+    assert "<> nil" in elegida or "Assigned(" in elegida, "sin base previa la página no existe"
+    assert "BaseNuevaElegida()" in _procedimiento(iss, "CurStepChanged")
+
+
+def test_iss_la_copia_no_se_llama_como_los_respaldos_que_rota_la_app(iss):
+    # respaldo.py rota sólo `database_pre-v*.db`: la copia del instalador no
+    # puede coincidir con ese patrón o se borraría sola.
+    codigo = _procedimiento(iss, "CurStepChanged")
+    assert "database_antes-de-reinstalar_" in codigo
+    assert "database_pre-v" not in codigo
+
+
+def test_iss_base_nueva_borra_tambien_los_archivos_auxiliares_de_sqlite(iss):
+    # Un -journal viejo junto a una base nueva podría "recuperarla" mal.
+    codigo = _procedimiento(iss, "CurStepChanged")
+    for sufijo in ("-journal", "-wal", "-shm"):
+        assert sufijo in codigo
+
+
+def test_iss_base_nueva_nunca_borra_la_carpeta_de_datos_ni_los_respaldos(iss):
+    codigo = _procedimiento(iss, "CurStepChanged")
+    assert "DelTree" not in codigo
+    assert "DelayDeleteFile" not in codigo
+    assert len(re.findall(r"DeleteFile\(", codigo)) == 4  # base + 3 auxiliares
+
+
+def test_iss_avisa_si_no_pudo_guardar_la_copia_y_conserva_la_base(iss):
+    codigo = _procedimiento(iss, "CurStepChanged")
+    assert "MsgBox" in codigo
+    assert "se conservan tus datos" in codigo.lower() or "se conserva" in codigo.lower()
+
+
+def test_readme_documenta_la_pregunta_de_datos_del_instalador(readme):
+    plano = _plano(readme).lower()
+    assert "conservar mis datos" in plano
+    assert "empezar con la base nueva" in plano
+    assert "data\\backups" in plano
+    assert "silenciosa" in plano
+
+
+# ---------------------------------------------------------------------------
+# D-075 (C1): ningún camino del instalador ni del lanzador borra o pisa la base
+# del usuario sin una copia previa o sin que el usuario lo haya pedido
+# ---------------------------------------------------------------------------
+#
+# Inventario (todo lo que puede borrar, mover o sobrescribir la base):
+#   lanzador.bat   - `copy` de la semilla: sólo si la base NO existe.
+#                  - `rmdir /s /q`: sólo el .venv.
+#   .iss [Files]   - nunca instala dentro de {localappdata}\GestorAulas.
+#   .iss [InstallDelete] / [UninstallDelete] - sólo carpetas de la app.
+#   .iss [Code]    - DeleteFile de la base: sólo tras FileCopy ok y sólo si el
+#                    usuario eligió "Empezar con la base nueva" (o /BASENUEVA=1).
+#                  - DelTree de los datos: sólo con "Sí" explícito (por defecto
+#                    "No") y nunca en una desinstalación silenciosa.
+#   app (Python)   - init_db copia antes de migrar y no migra si la copia falla
+#                    (tests/test_respaldo_migracion.py).
+
+
+def _comandos_del_lanzador(lanzador):
+    """Líneas de código (sin REM ni echo), en minúsculas."""
+    return [
+        l.lower()
+        for l in _lineas_lanzador(lanzador)
+        if l and not l.upper().startswith(("REM", "ECHO", "::"))
+    ]
+
+
+def test_lanzador_no_borra_mueve_ni_renombra_la_base(lanzador):
+    for l in _comandos_del_lanzador(lanzador):
+        if re.match(r"(del|erase|move|ren|rename|rd|rmdir|xcopy|robocopy)\b", l.strip()) or \
+                re.search(r"\b(del|erase|move|ren|rename)\s", l):
+            assert "datos_dir" not in l and "db_file" not in l and "database" not in l, l
+            assert "localappdata" not in l, l
+
+
+def test_lanzador_los_unicos_borrados_son_del_venv_de_la_app(lanzador):
+    borrados = [
+        l for l in _comandos_del_lanzador(lanzador)
+        if re.search(r"(^|\s)(del|erase|rd|rmdir)\s", l)
+    ]
+    assert borrados, "se esperaba el borrado del .venv"
+    for l in borrados:
+        assert '"%~dp0.venv"' in l, f"borra algo que no es el .venv de la app: {l}"
+
+
+def test_lanzador_el_unico_copy_es_la_semilla_y_solo_si_no_hay_base(lanzador):
+    lineas = _comandos_del_lanzador(lanzador)
+    copias = [i for i, l in enumerate(lineas) if re.match(r"\s*(copy|xcopy|robocopy)\b", l)]
+    assert len(copias) == 1
+    assert lineas[copias[0] - 1].strip() == 'if not exist "%db_file%" ('
+
+
+def test_iss_files_nunca_instala_dentro_de_los_datos_del_usuario(iss):
+    seccion = re.search(r"^\[Files\](.*?)^\[", iss, re.S | re.M).group(1)
+    for l in seccion.splitlines():
+        if l.strip() and not l.lstrip().startswith(";"):
+            destino = re.search(r'DestDir:\s*"([^"]*)"', l).group(1)
+            assert destino.startswith("{app}"), l
+            assert "localappdata" not in destino.lower(), l
+
+
+def test_iss_install_y_uninstall_delete_solo_tocan_carpetas_de_la_app(iss):
+    for seccion in ("InstallDelete", "UninstallDelete"):
+        cuerpo = re.search(rf"^\[{seccion}\](.*?)^\[", iss, re.S | re.M).group(1)
+        for l in cuerpo.splitlines():
+            if l.strip() and not l.lstrip().startswith(";"):
+                nombre = re.search(r'Name:\s*"([^"]*)"', l).group(1)
+                assert nombre.startswith("{app}"), l
+                assert "localappdata" not in nombre.lower(), l
+                assert "data" not in nombre.lower().replace("{app}", ""), l
+
+
+def test_iss_todo_deletefile_viene_despues_de_la_copia_y_solo_si_la_copia_salio_bien(iss):
+    codigo = _codigo_iss(iss)
+    # Fuera de CurStepChanged no hay DeleteFile.
+    sin_paso = codigo.replace(_procedimiento(iss, "CurStepChanged"), "")
+    assert "DeleteFile" not in sin_paso
+    paso = _procedimiento(iss, "CurStepChanged")
+    primero = paso.index("DeleteFile")
+    dentro_del_if = paso.index("if CopiaOk then")
+    assert paso.index("CopiaOk := FileCopy(") < dentro_del_if < primero
+    # Y el `else` de la copia fallida sólo avisa.
+    cola = paso[paso.index("else", dentro_del_if):]
+    assert "DeleteFile" not in cola and "DelTree" not in cola
+
+
+def test_iss_deltree_solo_con_si_explicito_y_nunca_en_silencioso(iss):
+    codigo = _codigo_iss(iss)
+    assert codigo.count("DelTree(") == 1, "el único borrado recursivo es el de los datos al desinstalar"
+    desinstalar = _procedimiento(iss, "CurUninstallStepChanged")
+    i = desinstalar.index("DelTree(")
+    antes = desinstalar[:i]
+    assert "not UninstallSilent" in antes
+    assert "= IDYES" in antes
+    assert "MB_YESNO or MB_DEFBUTTON2" in antes  # por defecto, "No"
+
+
+# --- /BASENUEVA=1: la base nueva también se puede pedir explícito (D-076) ----
+
+
+def test_iss_basenueva_es_un_parametro_explicito_con_valor_por_defecto_cero(iss):
+    codigo = _procedimiento(iss, "BaseNuevaElegida")
+    assert "{param:BASENUEVA|0}" in codigo
+    assert re.search(r"=\s*'1'", codigo), "sólo actúa con /BASENUEVA=1"
+
+
+def test_iss_basenueva_se_combina_con_la_pregunta_sin_cambiar_el_defecto(iss):
+    codigo = _procedimiento(iss, "BaseNuevaElegida")
+    assert "PaginaDatos" in codigo and "Values[1]" in codigo
+    assert "<> nil" in codigo or "Assigned(" in codigo
+    paso = _procedimiento(iss, "CurStepChanged")
+    assert "BaseNuevaElegida()" in paso
+    # La pregunta sigue sin mostrarse en silencioso y sigue por defecto en "Conservar".
+    assert "not WizardSilent" in _procedimiento(iss, "InitializeWizard")
+    assert re.search(r"Values\[0\]\s*:=\s*True", _procedimiento(iss, "InitializeWizard"))
+
+
+def test_iss_basenueva_sin_base_previa_no_hace_nada(iss):
+    paso = _procedimiento(iss, "CurStepChanged")
+    assert "FileExists(Base)" in paso or "FileExists(RutaBase())" in paso
+
+
+def test_readme_documenta_basenueva(readme):
+    plano = _plano(readme)
+    assert "/BASENUEVA=1" in plano
+
+
+# ---------------------------------------------------------------------------
+# D-075 (C3): prueba automática de instalación en Windows limpio (GitHub Actions)
+# ---------------------------------------------------------------------------
+
+WORKFLOW_PRUEBA = RAIZ / ".github" / "workflows" / "prueba-instalacion-windows.yml"
+SCRIPT_PRUEBA = RAIZ / "scripts" / "prueba_instalacion_windows.ps1"
+
+
+@pytest.fixture(scope="module")
+def wf_prueba():
+    assert WORKFLOW_PRUEBA.is_file(), f"falta {WORKFLOW_PRUEBA.relative_to(RAIZ)}"
+    return WORKFLOW_PRUEBA.read_text(encoding="utf-8")
+
+
+@pytest.fixture(scope="module")
+def ps1():
+    assert SCRIPT_PRUEBA.is_file(), f"falta {SCRIPT_PRUEBA.relative_to(RAIZ)}"
+    return SCRIPT_PRUEBA.read_text(encoding="utf-8-sig")
+
+
+def test_prueba_workflow_corre_a_mano_y_en_prs_que_tocan_el_instalador(wf_prueba):
+    assert re.search(r"^\s+workflow_dispatch:", wf_prueba, re.M)
+    m = re.search(r"pull_request:\s*\n\s+paths:\s*\n((?:\s+-\s+\S+\n)+)", wf_prueba)
+    assert m, "el PR sólo dispara la prueba si toca el instalador (y permite probarla antes de estar en main)"
+    rutas = m.group(1)
+    for ruta in ("installer/**", "scripts/build_installer.sh", "scripts/prueba_instalacion_windows.ps1",
+                 ".github/workflows/prueba-instalacion-windows.yml"):
+        assert ruta in rutas, ruta
+
+
+def test_prueba_workflow_corre_en_windows_limpio_y_con_permisos_minimos(wf_prueba):
+    assert "runs-on: windows-latest" in wf_prueba
+    assert re.search(r"permissions:\s*\n\s+contents:\s*read", wf_prueba)
+    assert "contents: write" not in wf_prueba
+    assert "gh release" not in wf_prueba, "la prueba nunca publica nada"
+    assert "secrets." not in wf_prueba
+
+
+def test_prueba_workflow_arma_el_exe_en_windows_con_inno_por_choco_y_msys2(wf_prueba):
+    assert re.search(r"choco install innosetup", wf_prueba)
+    assert "msys2/setup-msys2@v2" in wf_prueba
+    install = re.search(r"install:\s*>-?\s*\n((?:\s+\S.*\n)+)", wf_prueba)
+    assert install and all(p in install.group(1) for p in ("rsync", "zip", "unzip", "curl"))
+    assert "path-type: inherit" in wf_prueba, "para que bash vea iscc"
+    # `iscc /DAppVersion=...` no puede pasar por la conversión de rutas de MSYS2.
+    assert re.search(r"MSYS2_ARG_CONV_EXCL:\s*['\"]?\*", wf_prueba)
+    assert "scripts/build_installer.sh" in wf_prueba
+    assert "build_portable_zip.sh" not in wf_prueba.replace("scripts/build_portable_zip.sh", "")  # sólo por ruta del repo
+
+
+def test_prueba_workflow_corre_el_script_con_el_exe_recien_armado(wf_prueba):
+    assert "scripts/prueba_instalacion_windows.ps1" in wf_prueba
+    assert "-Instalador" in wf_prueba and "dist/Instalar-GestorAulas-v" in wf_prueba
+
+
+def test_prueba_workflow_guarda_los_logs_aunque_falle(wf_prueba):
+    assert re.search(r"if:\s*always\(\)", wf_prueba)
+    assert "actions/upload-artifact@v4" in wf_prueba
+
+
+def test_prueba_workflow_acciones_fijadas_a_una_version_mayor(wf_prueba):
+    usos = re.findall(r"uses:\s*(\S+)", wf_prueba)
+    assert usos
+    for uso in usos:
+        assert re.fullmatch(r"[\w./-]+@v\d+", uso), uso
+
+
+def test_prueba_workflow_no_interpola_datos_del_evento_dentro_de_run(wf_prueba):
+    for linea in wf_prueba.splitlines():
+        if "${{ github.event." in linea and not linea.startswith("#"):
+            assert re.match(r"\s*(\w+:|- name:|if:)", linea), linea
+
+
+def test_prueba_script_se_niega_a_correr_fuera_de_github_actions(ps1):
+    # Instala y desinstala de verdad: en una máquina con datos (la de Luciano) no puede correr.
+    codigo = "\n".join(l for l in ps1.splitlines() if not l.lstrip().startswith("#"))
+    guarda = codigo.index("GITHUB_ACTIONS")
+    assert guarda < codigo.index("Start-Process"), "la guarda va antes de instalar nada"
+    assert re.search(r"if\s*\(-not\s+\$env:GITHUB_ACTIONS\)\s*\{\s*throw", codigo)
+    # No hay forma de saltearla ni de correrla sobre una instalación o datos existentes.
+    assert not re.search(r"param\([^)]*(Force|Forzar|Saltear|Skip)", codigo, re.I | re.S)
+    assert re.search(r"Test-Path\s+\$datos", codigo) and re.search(r"Test-Path\s+\$app", codigo)
+    assert "ya hay" in ps1.lower()
+
+
+def test_prueba_script_instala_arranca_y_espera_el_health_de_streamlit(ps1):
+    assert "/VERYSILENT" in ps1 and "/SUPPRESSMSGBOXES" in ps1 and "/NORESTART" in ps1
+    assert "lanzador.bat" in ps1
+    assert "_stcore/health" in ps1
+    assert re.search(r"-eq\s+'ok'|-eq\s+\"ok\"", ps1)
+
+
+def test_prueba_script_verifica_el_python_de_la_app_y_que_no_hay_junctions(ps1):
+    assert r"python\python.exe" in ps1
+    assert "pyvenv.cfg" in ps1
+    assert "cpython-3.12-windows" in ps1, "el venv no puede apuntar al enlace de versión menor"
+
+
+def test_prueba_script_verifica_migracion_y_copia_automatica(ps1):
+    assert "PRAGMA user_version" in ps1
+    assert "codigo_de_version" in ps1
+    assert "database_pre-v" in ps1
+    # Simula venir de una versión vieja y que la copia previa contenga los datos marcados.
+    assert re.search(r"\$versionVieja\s*=\s*1301", ps1)
+    assert re.search(r"poner_version[^\n]*\$versionVieja", ps1)
+
+
+def test_prueba_script_reinstala_en_silencio_y_exige_que_los_datos_sigan(ps1):
+    assert ps1.count("Instalar ") >= 3 or ps1.count("Instalar-") >= 1
+    assert re.search(r"marca", ps1, re.I)
+    assert "los datos se conservaron" in ps1.lower()
+    assert "desinstalar en silencio no borra la base" in ps1.lower()
+
+
+def test_prueba_script_cubre_basenueva_con_copia_y_desinstalacion_silenciosa(ps1):
+    assert "/BASENUEVA=1" in ps1
+    assert "database_antes-de-reinstalar_" in ps1
+    assert "unins000.exe" in ps1
+    assert re.search(r"desinstal", ps1, re.I) and "datos" in ps1.lower()

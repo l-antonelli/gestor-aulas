@@ -79,6 +79,25 @@ anterior (una versión nueva vuelve a migrarla al arrancar).
 Los respaldos viven junto a la base: al desinstalar, si se elige borrar
 la base, también se borran los respaldos.
 
+**Datos al instalar.** Si ya existe una base en
+`%LOCALAPPDATA%\GestorAulas\data\database.db` (una actualización o una
+reinstalación), el asistente pregunta qué hacer con ella: **Conservar mis
+datos** (opción por defecto) o **Empezar con la base nueva**; esta última
+guarda antes la base actual en `data\backups\` como
+`database_antes-de-reinstalar_<fecha>_<hora>.db` (esa copia no se borra sola)
+y recién después la reemplaza. Si no hay base previa no pregunta, y una
+instalación silenciosa (`/SILENT`, `/VERYSILENT`) conserva los datos, salvo que se pase `/BASENUEVA=1` (la base actual se guarda igual como copia antes de reemplazarla; sin ese parámetro explícito nunca se reemplaza).
+
+**Python propio de la app.** El instalador trae su propio Python
+(`%LOCALAPPDATA%\Programs\GestorAulas\python`, de python-build-standalone)
+y el lanzador lo usa por ruta: no descarga ni instala ningún Python. Así la app
+no depende del que tenga el usuario ni de la *junction* (carpeta enlazada) que
+uv crea al instalar Python, que en algunas PC Windows rechaza con
+`os error 448` (*untrusted mount point*). Si al abrirla falla la preparación
+del entorno, el lanzador recrea el `.venv` una vez, solo; los datos no se
+tocan. Si aun así falla, el cartel final dice qué probar y pide copiar el
+mensaje.
+
 **Problema conocido.** Al desinstalar, en algunas PC queda la carpeta
 vacía `%LOCALAPPDATA%\Programs\GestorAulas` (sin archivos adentro):
 Windows la mantiene tomada y el desinstalador no puede borrarla. No
@@ -260,11 +279,22 @@ versión, la lee de `pyproject.toml`.
 | Pieza | Qué hace |
 |---|---|
 | `installer/gestor-aulas.iss` | Instalación por usuario, acceso directo y desinstalador. El `AppId` **no se cambia nunca**: es lo que hace que una versión nueva actualice a la anterior. |
-| `installer/lanzador.bat` | Lo que abre el acceso directo. Fija `DATABASE_URL` hacia `%LOCALAPPDATA%\GestorAulas\data\database.db` y copia ahí la base inicial sólo si no existe. `start.bat` no se usa en la versión instalada. |
-| `.github/workflows/release-instalador.yml` | Al publicar una release arma el `.exe` y lo sube como asset; también se puede correr a mano desde *Actions* (queda como artefacto). |
+| `installer/lanzador.bat` | Lo que abre el acceso directo. Fija `DATABASE_URL` hacia `%LOCALAPPDATA%\GestorAulas\data\database.db` y copia ahí la base inicial sólo si no existe. Usa el Python que trae la app (`python\python.exe`, por ruta y sin descargas) y, si `uv sync` falla, recrea el `.venv` una vez. `start.bat` no se usa en la versión instalada. |
+| `.github/workflows/release-instalador.yml` | Al publicar una release arma el `.exe` en un Windows de GitHub, lo instala de verdad en un Windows limpio (`prueba-instalacion-windows.yml`) y **sólo si esa prueba pasa** sube a la release ese mismo `.exe`; a mano desde *Actions* deja el `.exe` como artefacto sin tocar ninguna release. |
 
 Notas para quien mantenga esto:
 
+- `build_installer.sh` baja el Python que trae la app (python-build-standalone,
+  Windows x64) fijado por URL y SHA256, y lo deja en `dist/gestor-aulas/python`
+  después de armar el ZIP (el ZIP portable no lo lleva). Para cambiar de parche:
+  nueva URL y hash (están en `SHA256SUMS` de la release) en `PBS_URL` y
+  `PBS_SHA256`, respetando el `requires-python` de `pyproject.toml`.
+- `.github/workflows/prueba-instalacion-windows.yml` prueba el instalador en
+  un Windows limpio (a mano desde *Actions* y en los PRs que tocan `installer/`):
+  arma el `.exe`, instala en silencio, abre la app hasta que responde, verifica
+  la migración y la copia automática, reinstala y exige que los datos sigan,
+  prueba `/BASENUEVA=1` y desinstala. `scripts/prueba_instalacion_windows.ps1`
+  se niega a correr fuera de GitHub Actions o sobre una máquina con datos.
 - El tag de la release tiene que coincidir con la versión de
   `pyproject.toml` (`vX.Y.Z`); el workflow lo verifica y falla si no.
 - El código **no se firma**: SmartScreen avisa en la primera instalación

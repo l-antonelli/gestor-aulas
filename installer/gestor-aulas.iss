@@ -58,6 +58,8 @@ Type: filesandordirs; Name: "{app}\app"
 Type: filesandordirs; Name: "{app}\src"
 Type: filesandordirs; Name: "{app}\scripts"
 Type: filesandordirs; Name: "{app}\project"
+; Python que trae la app (D-074): se reemplaza entero para no mezclar versiones.
+Type: filesandordirs; Name: "{app}\python"
 
 [Icons]
 Name: "{autoprograms}\Gestor de Aulas"; Filename: "{app}\lanzador.bat"; WorkingDir: "{app}"; Comment: "Sistema de Gestión de Aulas"
@@ -73,6 +75,79 @@ Filename: "{app}\lanzador.bat"; WorkingDir: "{app}"; Description: "Abrir Gestor 
 Type: filesandordirs; Name: "{app}"
 
 [Code]
+var
+  // Sólo existe si ya hay una base del usuario y la instalación no es silenciosa.
+  PaginaDatos: TInputOptionWizardPage;
+
+function RutaBase(): String;
+begin
+  Result := ExpandConstant('{localappdata}\GestorAulas\data\database.db');
+end;
+
+// Distingue una instalación de cero de una actualización (D-074): si ya hay una
+// base del usuario, el asistente pregunta si se conserva (por defecto) o se
+// empieza con la base nueva del instalador. Sin base previa no pregunta, y en
+// una instalación silenciosa siempre se conserva.
+procedure InitializeWizard();
+begin
+  if FileExists(RutaBase()) and not WizardSilent then
+  begin
+    PaginaDatos := CreateInputOptionPage(wpWelcome,
+      'Datos existentes',
+      'Ya hay datos de una instalación anterior',
+      '¿Qué querés hacer con ellos?',
+      True, False);
+    PaginaDatos.Add('Conservar mis datos (recomendado)');
+    PaginaDatos.Add('Empezar con la base nueva (la actual se guarda como copia en data\backups)');
+    PaginaDatos.Values[0] := True;
+  end;
+end;
+
+// ¿Hay que empezar con la base nueva? Sólo si el usuario lo eligió en la
+// pregunta o pasó /BASENUEVA=1 (también sirve en silencioso, para automatizar).
+// Sin ninguna de las dos, nunca: por defecto se conservan los datos.
+function BaseNuevaElegida(): Boolean;
+begin
+  Result := (ExpandConstant('{param:BASENUEVA|0}') = '1') or
+            ((PaginaDatos <> nil) and PaginaDatos.Values[1]);
+end;
+
+// "Empezar con la base nueva": antes de copiar la app se guarda una copia de la
+// base actual en data\backups y recién después se borra, así el lanzador la
+// vuelve a sembrar con la base del instalador. El nombre de la copia NO sigue el
+// patrón database_pre-v*.db: la rotación de la app (respaldo.py) sólo toca ese
+// patrón, así que esta copia no se borra sola. Si algo falla no se borra nada.
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Base, Carpeta, Copia: String;
+  CopiaOk: Boolean;
+begin
+  if (CurStep = ssInstall) and BaseNuevaElegida() and FileExists(RutaBase()) then
+  begin
+    Base := RutaBase();
+    Carpeta := ExpandConstant('{localappdata}\GestorAulas\data\backups');
+    Copia := Carpeta + '\database_antes-de-reinstalar_' +
+             GetDateTimeString('yyyy/mm/dd', '-', ':') + '_' +
+             GetDateTimeString('hhnnss', '-', ':') + '.db';
+    CopiaOk := False;
+    if ForceDirectories(Carpeta) then
+      CopiaOk := FileCopy(Base, Copia, True);
+    if CopiaOk then
+    begin
+      if not DeleteFile(Base) then
+        MsgBox('No pude reemplazar la base de datos (¿está abierta la aplicación?). ' +
+               'Se conservan tus datos.', mbError, MB_OK);
+      // Un -journal viejo junto a una base nueva podría "recuperarla" mal.
+      DeleteFile(Base + '-journal');
+      DeleteFile(Base + '-wal');
+      DeleteFile(Base + '-shm');
+    end
+    else
+      MsgBox('No pude guardar una copia de tu base de datos, así que no la reemplazo. ' +
+             'Se conservan tus datos.', mbError, MB_OK);
+  end;
+end;
+
 // Al desinstalar se CONSERVA la base de datos salvo que el usuario elija
 // borrarla (botón por defecto: No). En una desinstalación silenciosa nunca se
 // borra.

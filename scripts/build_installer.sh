@@ -34,6 +34,15 @@ fi
 # `docker image inspect --format '{{index .RepoDigests 0}}'`; el workflow
 # fija el mismo digest y un test verifica que coincidan.
 INNOSETUP_IMAGE="${INNOSETUP_IMAGE:-amake/innosetup@sha256:a95717f466f35d59fe5e0d0c0a0f15ad9eaa9d2500981a3bf5eda708a60bc71c}"
+# Python que viaja DENTRO de la app (D-074): python-build-standalone 3.12.14 para
+# Windows x64, fijado por release y por SHA256 (el de SHA256SUMS de esa release).
+# El lanzador lo usa por ruta, sin `uv python install`: ese comando crea una
+# junction de versión menor que Windows rechaza ("untrusted mount point", error
+# 448) y uv 0.12 no tiene forma de omitirla. Tiene que cumplir el requires-python
+# de pyproject.toml (un test lo verifica).
+PBS_URL="https://github.com/astral-sh/python-build-standalone/releases/download/20260924/cpython-3.12.14%2B20260924-x86_64-pc-windows-msvc-install_only_stripped.tar.gz"
+PBS_SHA256="c5bf8edfe858c1df9891be498b5bbc8761d383df5b9790658b088fea4870433a"
+PBS_CACHE="dist/pbs-cache"
 ISS="installer/gestor-aulas.iss"
 EXE="dist/Instalar-GestorAulas-v${VERSION}.exe"
 
@@ -43,6 +52,32 @@ echo "==================================================================="
 
 # 1. Staging + ZIP portable (el ZIP sigue siendo una distribución válida).
 scripts/build_portable_zip.sh "$VERSION"
+
+# 1b. Python standalone dentro del staging (después del ZIP: el ZIP portable no
+# lo lleva). El .iss lo instala con el resto de dist/gestor-aulas/.
+echo ""
+echo "Python que trae la app (python-build-standalone)..."
+mkdir -p "$PBS_CACHE"
+PBS_FILE="$PBS_CACHE/$(basename "$PBS_URL")"
+if [[ ! -f "$PBS_FILE" ]]; then
+    curl -fsSL -o "$PBS_FILE.part" "$PBS_URL"
+    mv "$PBS_FILE.part" "$PBS_FILE"
+fi
+if command -v sha256sum >/dev/null 2>&1; then
+    ACTUAL="$(sha256sum "$PBS_FILE" | cut -d' ' -f1)"
+else
+    ACTUAL="$(shasum -a 256 "$PBS_FILE" | cut -d' ' -f1)"
+fi
+if [[ "$ACTUAL" != "$PBS_SHA256" ]]; then
+    echo "El Python descargado no coincide con el hash fijado ($ACTUAL, se esperaba $PBS_SHA256)." >&2
+    rm -f "$PBS_FILE"
+    exit 1
+fi
+tar -xzf "$PBS_FILE" -C dist/gestor-aulas
+if [[ ! -f dist/gestor-aulas/python/python.exe ]]; then
+    echo "El Python descargado no trae python/python.exe." >&2
+    exit 1
+fi
 
 # 2. Compilar el instalador.
 echo ""
