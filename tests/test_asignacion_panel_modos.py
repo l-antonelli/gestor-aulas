@@ -219,3 +219,111 @@ class TestDescartarEnElEditorDeGrupo:
         next(b for b in at.button if b.key == "reset_g-duro").click().run()
         assert not at.exception
         assert next(r for r in at.radio if r.key == "grupo_modo_g-duro").value == "DURO"
+
+
+def _preparar_r11(db_path: str) -> None:
+    """Dos materias del mismo año de una carrera, en horarios seguidos del lunes,
+    cuyos grupos tienen sedes duras distintas: en DURO no hay sede común (R11),
+    en BLANDO sí."""
+    from datetime import date
+
+    from sqlmodel import Session, SQLModel, create_engine
+
+    from src.database.models import (
+        AulaDB, CarreraDB, CicloPlanVersionDB, GrupoMateriaDB, GrupoMateriaSedeDB,
+        MateriaDB, PlanCarreraVersionDB, PlanEstudioDB, SedeDB,
+    )
+    from tests.test_asignacion_aulas_service import (
+        _add_comision_horario, _add_materia_con_serie, _seed_basic,
+    )
+
+    engine = create_engine(f"sqlite:///{db_path}")
+    SQLModel.metadata.create_all(engine)
+    with Session(engine) as s:
+        if s.get(SedeDB, "S1") is not None:
+            return
+        ctx = _seed_basic(s)
+        s.add(SedeDB(id="S2", nombre="Otra sede"))
+        s.add_all([
+            GrupoMateriaDB(id="GA", nombre="Grupo A", modo_asignacion="BLANDO"),
+            GrupoMateriaDB(id="GB", nombre="Grupo B", modo_asignacion="BLANDO"),
+            GrupoMateriaSedeDB(grupo_id="GA", sede_id="S1", tipo="DURO", orden=0),
+            GrupoMateriaSedeDB(grupo_id="GB", sede_id="S2", tipo="DURO", orden=0),
+            CarreraDB(codigo="C1", nombre="Carrera 1"),
+            PlanCarreraVersionDB(id="pv1", carrera_codigo="C1", nombre="Plan",
+                                 fecha_creacion=date(2026, 1, 1), active=True),
+            CicloPlanVersionDB(ciclo_id=ctx["ciclo"].id, plan_version_id="pv1"),
+            AulaDB(id="a1", sede_id="S1", codigo_aula="a1", nombre="Aula 1", capacidad=30),
+            AulaDB(id="a2", sede_id="S2", codigo_aula="a2", nombre="Aula 2", capacidad=30),
+        ])
+        s.commit()
+        for codigo, grupo in (("MA", "GA"), ("MB", "GB")):
+            _add_materia_con_serie(s, codigo, ctx["ciclo"], esperados=20)
+            mat = s.get(MateriaDB, codigo)
+            mat.grupo_id = grupo
+            s.add(mat)
+            s.add(PlanEstudioDB(plan_version_id="pv1", materia_codigo=codigo,
+                                carrera_codigo="C1", anio_plan=1, cuatrimestre_plan="1C"))
+        s.commit()
+        _add_comision_horario(s, "plan-1", "MA", "Lunes", 8, 10)
+        _add_comision_horario(s, "plan-1", "MB", "Lunes", 10, 12)
+
+
+def _script_r11(db_path: str) -> None:
+    import streamlit as st
+    from sqlmodel import Session, create_engine
+
+    from src.ui.asignacion_panel import _render_config_form
+    from tests.test_asignacion_panel_modos import _preparar_r11
+
+    _preparar_r11(db_path)
+    engine = create_engine(f"sqlite:///{db_path}")
+    with Session(engine) as s:
+        st.session_state["config"] = _render_config_form(s, "plan-1", "asig")
+
+
+def _veredicto_del_chequeo(at: AppTest) -> str:
+    return "\n".join(
+        [e.value for e in at.error] + [e.value for e in at.success] + [e.value for e in at.markdown]
+    )
+
+
+class TestChequeoVeLosModosSinEnviarElFormulario:
+    """H1 (D-067): el chequeo previo usa el modo que se ve en pantalla aunque no
+    se haya apretado "Asignar aulas"."""
+
+    def _abrir(self, tmp_path) -> AppTest:
+        at = AppTest.from_function(
+            _script_r11, args=(str(tmp_path / "db.sqlite"),), default_timeout=90,
+        )
+        at.run()
+        assert not at.exception, at.exception
+        return at
+
+    def test_con_los_modos_guardados_en_blando_el_chequeo_pasa(self, tmp_path):
+        at = self._abrir(tmp_path)
+        at.button(key="asig_check_run").click().run()
+        assert not at.exception, at.exception
+        assert "El plan pasa las validaciones estructurales" in _veredicto_del_chequeo(at)
+
+    def test_cambiar_un_radio_a_duro_se_ve_en_el_chequeo_sin_enviar(self, tmp_path):
+        at = self._abrir(tmp_path)
+        for gid in ("GA", "GB"):
+            at.radio(key=f"asig_modo_grupo_{gid}").set_value("DURO")
+        at.run()
+        at.button(key="asig_check_run").click().run()
+        assert not at.exception, at.exception
+        texto = _veredicto_del_chequeo(at)
+        assert "bloqueo(s) detectado(s)" in texto
+        assert "R11" in texto
+
+    def test_los_radios_de_modo_no_estan_dentro_del_formulario(self, tmp_path):
+        """Dentro de `st.form` el valor no llega a `session_state` hasta enviar:
+        por eso el chequeo no los veía."""
+        at = self._abrir(tmp_path)
+        assert at.radio(key="asig_modo_grupo_GA") is not None
+        formularios = [b for b in at.main if getattr(b, "type", "") == "form"]
+        dentro = []
+        for f in formularios:
+            dentro += [r.key for r in f.radio]
+        assert "asig_modo_grupo_GA" not in dentro

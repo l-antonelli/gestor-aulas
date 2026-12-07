@@ -723,6 +723,22 @@ def _render_config_form(
     # Panel de chequeo de factibilidad estructural (Fase 7).
     _render_check_factibilidad(session, plan_id, key_ns)
 
+    # Modo por grupo FUERA del formulario: dentro de un `st.form` el valor de
+    # un radio no llega a `session_state` hasta enviar, y el chequeo de arriba
+    # no veía el modo que se estaba eligiendo en pantalla (H1, D-067). Fuera,
+    # cada cambio se aplica al instante y el chequeo y la corrida usan lo
+    # mismo.
+    with st.container(border=True):
+        st.markdown("**🧭 Modo de sede por grupo**")
+        st.caption(
+            "Cada grupo declara AMBAS configuraciones de sede (set DURO y "
+            "lista BLANDA) en **Materias → 📦 Grupos**, junto con el modo "
+            "con el que se asigna. Acá se puede cambiar el modo **para esta "
+            "corrida**; el chequeo de factibilidad de arriba usa lo que se "
+            "ve acá."
+        )
+        modos_por_grupo = _render_modos_por_grupo(session, key_ns)
+
     with st.form(f"{key_ns}_lp_form"):
         st.markdown("### ⚙️ Configuración del asignador")
         st.caption(
@@ -867,23 +883,17 @@ def _render_config_form(
 
         # -----------------------------------------------------------------
         # Preferencias y restricciones de sede — todo lo relacionado a la
-        # configuración de sedes se agrupa acá: modo por-grupo (DURO/BLANDO),
-        # peso de preferencia (λ sede, sólo aplica a grupos BLANDO),
+        # configuración de sedes se agrupa acá: peso de preferencia (λ sede,
+        # sólo aplica a grupos BLANDO; el modo por-grupo está fuera del form),
         # margen intersede y misma sede por comisión.
         # -----------------------------------------------------------------
         with st.container(border=True):
             st.markdown("**🏛️ Preferencias y restricciones de sede**")
             st.caption(
-                "Cada grupo declara AMBAS configuraciones de sede (set "
-                "DURO y lista BLANDA) en **Materias → 📦 Grupos**. Acá "
-                "elegís qué modo usa el asignador por grupo, y cómo "
-                "pesar las preferencias blandas frente a los traslados "
-                "entre sedes."
+                "Cómo pesar las preferencias blandas frente a los "
+                "traslados entre sedes. El modo de cada grupo (DURO o "
+                "BLANDO) se elige arriba, en **Modo de sede por grupo**."
             )
-
-            # -- Modo por grupo + λ sede pref (pegados: el λ sólo aplica
-            # a grupos en modo BLANDO, tiene sentido verlos juntos).
-            modos_por_grupo = _render_modos_por_grupo(session, key_ns)
 
             lambda_sede_pref = st.number_input(
                 "Peso de preferencia de sede blanda (λ sede)",
@@ -1048,7 +1058,6 @@ def _render_modos_por_grupo(
 
     grupos_ord = sorted(grupos, key=_sort_key)
 
-    st.markdown("**🧭 Modo por grupo**")
     st.caption(
         "**DURO**: filtra por el set duro del grupo (si está vacío, "
         "deja pasar todas). **BLANDO**: no filtra, usa la primera "
