@@ -501,7 +501,7 @@ class TestEtiquetaDelVinculoDictadoCiclo:
         d = self._dictado(session)
         session.add(DictadoCicloDB(dictado_id=d.id, ciclo_id="2026-1C"))
         session.commit()
-        assert self._etiquetas(session, "created") == ["MAT101-2026-1C en 2026-1C"]
+        assert self._etiquetas(session, "created") == ["MAT101-2026-1C"]
 
     def test_la_baja_del_vinculo_usa_el_codigo_del_dictado(self, session):
         d = self._dictado(session)
@@ -510,7 +510,7 @@ class TestEtiquetaDelVinculoDictadoCiclo:
         session.commit()
         session.delete(link)
         session.commit()
-        assert self._etiquetas(session, "deleted") == ["MAT101-2026-1C en 2026-1C"]
+        assert self._etiquetas(session, "deleted") == ["MAT101-2026-1C"]
 
     def test_borrar_el_dictado_del_ciclo_desde_el_servicio(self, session):
         """El camino real de la app (Ciclos → borrar dictado): borra el vínculo
@@ -522,5 +522,23 @@ class TestEtiquetaDelVinculoDictadoCiclo:
         session.commit()
         assert borrar_dictado_de_ciclo(session, "2026-1C", d.id) is True
         etiquetas = self._etiquetas(session, "deleted")
-        assert "MAT101-2026-1C en 2026-1C" in etiquetas
+        assert "MAT101-2026-1C" in etiquetas
         assert not any("bda391cf" in e for e in etiquetas)
+
+    def test_si_el_codigo_no_trae_el_ciclo_se_lo_agrega(self, session):
+        """H5 (D-067): "ELI3-2026-1C en 2026-1C" repetía el ciclo; sólo se
+        agrega cuando el código del dictado no lo menciona."""
+        from datetime import date
+
+        session.add(MateriaDB(codigo="MAT202", nombre="Álgebra"))
+        session.add(CicloDB(
+            id="2026-1C", anio=2026, numero=1,
+            fecha_inicio=date(2026, 3, 9), fecha_fin=date(2026, 7, 3),
+        ))
+        session.commit()
+        d = DictadoDB(id="d-sin-ciclo", materia_codigo="MAT202", dictado_codigo="MAT202")
+        session.add(d)
+        session.commit()
+        session.add(DictadoCicloDB(dictado_id=d.id, ciclo_id="2026-1C"))
+        session.commit()
+        assert self._etiquetas(session, "created") == ["MAT202 en 2026-1C"]

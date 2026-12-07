@@ -291,7 +291,9 @@ def _label_en_flush(connection, instance: Any) -> str:
         except Exception:
             fila = None
         if fila and fila[0]:
-            return f"{fila[0]} en {ciclo_id}"
+            # El código del dictado suele incluir el ciclo ("ELI3-2026-1C"):
+            # no se repite.
+            return str(fila[0]) if str(ciclo_id) in str(fila[0]) else f"{fila[0]} en {ciclo_id}"
     return _label(instance)
 
 
