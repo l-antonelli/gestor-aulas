@@ -1041,3 +1041,124 @@ def test_iss_basenueva_sin_base_previa_no_hace_nada(iss):
 def test_readme_documenta_basenueva(readme):
     plano = _plano(readme)
     assert "/BASENUEVA=1" in plano
+
+
+# ---------------------------------------------------------------------------
+# D-075 (C3): prueba automática de instalación en Windows limpio (GitHub Actions)
+# ---------------------------------------------------------------------------
+
+WORKFLOW_PRUEBA = RAIZ / ".github" / "workflows" / "prueba-instalacion-windows.yml"
+SCRIPT_PRUEBA = RAIZ / "scripts" / "prueba_instalacion_windows.ps1"
+
+
+@pytest.fixture(scope="module")
+def wf_prueba():
+    assert WORKFLOW_PRUEBA.is_file(), f"falta {WORKFLOW_PRUEBA.relative_to(RAIZ)}"
+    return WORKFLOW_PRUEBA.read_text(encoding="utf-8")
+
+
+@pytest.fixture(scope="module")
+def ps1():
+    assert SCRIPT_PRUEBA.is_file(), f"falta {SCRIPT_PRUEBA.relative_to(RAIZ)}"
+    return SCRIPT_PRUEBA.read_text(encoding="utf-8-sig")
+
+
+def test_prueba_workflow_corre_a_mano_y_en_prs_que_tocan_el_instalador(wf_prueba):
+    assert re.search(r"^\s+workflow_dispatch:", wf_prueba, re.M)
+    m = re.search(r"pull_request:\s*\n\s+paths:\s*\n((?:\s+-\s+\S+\n)+)", wf_prueba)
+    assert m, "el PR sólo dispara la prueba si toca el instalador (y permite probarla antes de estar en main)"
+    rutas = m.group(1)
+    for ruta in ("installer/**", "scripts/build_installer.sh", "scripts/prueba_instalacion_windows.ps1",
+                 ".github/workflows/prueba-instalacion-windows.yml"):
+        assert ruta in rutas, ruta
+
+
+def test_prueba_workflow_corre_en_windows_limpio_y_con_permisos_minimos(wf_prueba):
+    assert "runs-on: windows-latest" in wf_prueba
+    assert re.search(r"permissions:\s*\n\s+contents:\s*read", wf_prueba)
+    assert "contents: write" not in wf_prueba
+    assert "gh release" not in wf_prueba, "la prueba nunca publica nada"
+    assert "secrets." not in wf_prueba
+
+
+def test_prueba_workflow_arma_el_exe_en_windows_con_inno_por_choco_y_msys2(wf_prueba):
+    assert re.search(r"choco install innosetup", wf_prueba)
+    assert "msys2/setup-msys2@v2" in wf_prueba
+    install = re.search(r"install:\s*>-?\s*\n((?:\s+\S.*\n)+)", wf_prueba)
+    assert install and all(p in install.group(1) for p in ("rsync", "zip", "unzip", "curl"))
+    assert "path-type: inherit" in wf_prueba, "para que bash vea iscc"
+    # `iscc /DAppVersion=...` no puede pasar por la conversión de rutas de MSYS2.
+    assert re.search(r"MSYS2_ARG_CONV_EXCL:\s*['\"]?\*", wf_prueba)
+    assert "scripts/build_installer.sh" in wf_prueba
+    assert "build_portable_zip.sh" not in wf_prueba.replace("scripts/build_portable_zip.sh", "")  # sólo por ruta del repo
+
+
+def test_prueba_workflow_corre_el_script_con_el_exe_recien_armado(wf_prueba):
+    assert "scripts/prueba_instalacion_windows.ps1" in wf_prueba
+    assert "-Instalador" in wf_prueba and "dist/Instalar-GestorAulas-v" in wf_prueba
+
+
+def test_prueba_workflow_guarda_los_logs_aunque_falle(wf_prueba):
+    assert re.search(r"if:\s*always\(\)", wf_prueba)
+    assert "actions/upload-artifact@v4" in wf_prueba
+
+
+def test_prueba_workflow_acciones_fijadas_a_una_version_mayor(wf_prueba):
+    usos = re.findall(r"uses:\s*(\S+)", wf_prueba)
+    assert usos
+    for uso in usos:
+        assert re.fullmatch(r"[\w./-]+@v\d+", uso), uso
+
+
+def test_prueba_workflow_no_interpola_datos_del_evento_dentro_de_run(wf_prueba):
+    for linea in wf_prueba.splitlines():
+        if "${{ github.event." in linea and not linea.startswith("#"):
+            assert re.match(r"\s*(\w+:|- name:|if:)", linea), linea
+
+
+def test_prueba_script_se_niega_a_correr_fuera_de_github_actions(ps1):
+    # Instala y desinstala de verdad: en una máquina con datos (la de Luciano) no puede correr.
+    codigo = "\n".join(l for l in ps1.splitlines() if not l.lstrip().startswith("#"))
+    guarda = codigo.index("GITHUB_ACTIONS")
+    assert guarda < codigo.index("Start-Process"), "la guarda va antes de instalar nada"
+    assert re.search(r"if\s*\(-not\s+\$env:GITHUB_ACTIONS\)\s*\{\s*throw", codigo)
+    # No hay forma de saltearla ni de correrla sobre una instalación o datos existentes.
+    assert not re.search(r"param\([^)]*(Force|Forzar|Saltear|Skip)", codigo, re.I | re.S)
+    assert re.search(r"Test-Path\s+\$datos", codigo) and re.search(r"Test-Path\s+\$app", codigo)
+    assert "ya hay" in ps1.lower()
+
+
+def test_prueba_script_instala_arranca_y_espera_el_health_de_streamlit(ps1):
+    assert "/VERYSILENT" in ps1 and "/SUPPRESSMSGBOXES" in ps1 and "/NORESTART" in ps1
+    assert "lanzador.bat" in ps1
+    assert "_stcore/health" in ps1
+    assert re.search(r"-eq\s+'ok'|-eq\s+\"ok\"", ps1)
+
+
+def test_prueba_script_verifica_el_python_de_la_app_y_que_no_hay_junctions(ps1):
+    assert r"python\python.exe" in ps1
+    assert "pyvenv.cfg" in ps1
+    assert "cpython-3.12-windows" in ps1, "el venv no puede apuntar al enlace de versión menor"
+
+
+def test_prueba_script_verifica_migracion_y_copia_automatica(ps1):
+    assert "PRAGMA user_version" in ps1
+    assert "codigo_de_version" in ps1
+    assert "database_pre-v" in ps1
+    # Simula venir de una versión vieja y que la copia previa contenga los datos marcados.
+    assert re.search(r"\$versionVieja\s*=\s*1301", ps1)
+    assert re.search(r"poner_version[^\n]*\$versionVieja", ps1)
+
+
+def test_prueba_script_reinstala_en_silencio_y_exige_que_los_datos_sigan(ps1):
+    assert ps1.count("Instalar ") >= 3 or ps1.count("Instalar-") >= 1
+    assert re.search(r"marca", ps1, re.I)
+    assert "los datos se conservaron" in ps1.lower()
+    assert "desinstalar en silencio no borra la base" in ps1.lower()
+
+
+def test_prueba_script_cubre_basenueva_con_copia_y_desinstalacion_silenciosa(ps1):
+    assert "/BASENUEVA=1" in ps1
+    assert "database_antes-de-reinstalar_" in ps1
+    assert "unins000.exe" in ps1
+    assert re.search(r"desinstal", ps1, re.I) and "datos" in ps1.lower()

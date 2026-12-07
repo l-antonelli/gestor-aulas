@@ -289,6 +289,12 @@ Notas para quien mantenga esto:
   después de armar el ZIP (el ZIP portable no lo lleva). Para cambiar de parche:
   nueva URL y hash (están en `SHA256SUMS` de la release) en `PBS_URL` y
   `PBS_SHA256`, respetando el `requires-python` de `pyproject.toml`.
+- `.github/workflows/prueba-instalacion-windows.yml` prueba el instalador en
+  un Windows limpio (a mano desde *Actions* y en los PRs que tocan `installer/`):
+  arma el `.exe`, instala en silencio, abre la app hasta que responde, verifica
+  la migración y la copia automática, reinstala y exige que los datos sigan,
+  prueba `/BASENUEVA=1` y desinstala. `scripts/prueba_instalacion_windows.ps1`
+  se niega a correr fuera de GitHub Actions o sobre una máquina con datos.
 - El tag de la release tiene que coincidir con la versión de
   `pyproject.toml` (`vX.Y.Z`); el workflow lo verifica y falla si no.
 - El código **no se firma**: SmartScreen avisa en la primera instalación
