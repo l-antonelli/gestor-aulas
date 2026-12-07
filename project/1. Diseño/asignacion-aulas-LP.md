@@ -45,7 +45,7 @@ El programa lineal decide dos cosas simultáneamente:
 1. **El aula de cada horario presencial** (variables `x[h, a] ∈ {0, 1}`, una por cada par horario-aula compatible).
 2. **El tipo de cada horario** cuando el cronograma no lo predetermina (variables `t[h] ∈ {0, 1}`: 1 = laboratorio, 0 = teoría).
 
-El **objetivo** es lineal y asimétrico: minimizar la sobre-ocupación con peso `λ_over` (default 10), la sub-ocupación con peso `λ_under` (default 1) y la asignación a una sede alternativa —cuando el grupo corre en modo BLANDO— con peso `λ_sede_pref` (default 5). Todos los pesos son configurables desde la UI.
+El **objetivo** es lineal y asimétrico: minimizar la sobre-ocupación con peso `λ_over` (default 25), la sub-ocupación con peso `λ_under` (default 1) y la asignación a una sede alternativa —cuando el grupo corre en modo BLANDO— con peso `λ_sede_pref` (default 15). Todos los pesos son configurables desde la UI.
 
 Las **restricciones duras** garantizan asignación única, ausencia de doble asignación, compatibilidad del tipo del aula con la clase, balance correcto entre horas de teoría y de laboratorio declaradas por la materia, filtro por sedes admisibles según el grupo de la materia (R8), continuidad de sede para pares de horarios contiguos en riesgo intersede (R11), y opcionalmente misma sede para todos los horarios de una comisión (R12).
 
@@ -133,7 +133,7 @@ Todos los conjuntos se computan una sola vez al inicio de la corrida, dentro de 
 | `grupo(m) ∈ G` | Grupo al que pertenece la materia `m` (partición estricta). | `MateriaDB.grupo_id`. |
 | `S_D(g) ⊆ S` | Set duro de sedes del grupo `g`: las únicas admisibles cuando el grupo corre en modo DURO. | `GrupoMateriaSedeDB` con `tipo=DURO`. |
 | `S_B(g)` (lista ordenada) | Lista blanda ordenada de sedes preferidas del grupo `g`. La primera es la preferida (paga cero al objetivo); el resto son alternativas con costo `λ_sede_pref`. | `GrupoMateriaSedeDB` con `tipo=BLANDO` ordenado por `orden`. |
-| `modo(g) ∈ {DURO, BLANDO}` | Modo con el que se corre el grupo `g` en esta corrida. Se elige en el panel del asignador. | `LPConfig.modos_por_grupo` (default DURO). |
+| `modo(g) ∈ {DURO, BLANDO}` | Modo con el que se corre el grupo `g` en esta corrida. Cada grupo guarda su modo (`GrupoMateriaDB.modo_asignacion`, de fábrica el del informe: BLANDO en F, Civil, Eléctrica, Electrónica, Mecánica, Lic. en Física, TUIA y Sin clasificar; DURO en el resto); el panel lo propone y se puede cambiar para esa corrida. | `LPConfig.modos_por_grupo` (sin entrada para un grupo: DURO). |
 | `Sim` | Conjunto de **grupos de simultaneidad maximales**: subconjuntos `S ⊆ H \ H_∅` tales que existe un instante de la semana en el que todos los horarios de `S` están activos y no puede agregarse ningún horario más manteniendo esa propiedad. | Computado por `compute_simultaneidad_groups` sobre la grilla semanal. |
 | `P_R11` | Conjunto de pares `(h1, h2)` de horarios contiguos el mismo día con gap menor a `margen_min_intersede_minutos`. Incluye pares de la misma comisión (traslado del docente) y pares de distintas materias del mismo grupo curricular `(carrera, año, cuatri)` (traslado del alumno). | Computado por `compute_pares_intersede_riesgo`. |
 
@@ -151,14 +151,14 @@ Todos los conjuntos se computan una sola vez al inicio de la corrida, dentro de 
 | `sedes_adm(h) ⊆ S` | Conjunto efectivo de sedes admisibles para el horario `h`, resuelto por `grupo(materia(h))` y `modo(grupo)`. **En modo DURO**: `S_D(g)` si no está vacío, todas las sedes si lo está (*fallback* permisivo). **En modo BLANDO**: todas las sedes son admisibles (sin filtro por R8; el sesgo hacia la preferida vive en R10). | Ver §5.2. |
 | `sede_pref(h) ∈ S ∪ {⊥}` | Sede preferida para `h`. En modo BLANDO con `S_B(g)` no vacía, es la primera de la lista. En cualquier otro caso, `⊥` (no aplica R10). | `sede_preferida_por_horario` en `build_inputs`. |
 | `pin(h) ∈ A ∪ {⊥}` | Aula fijada manualmente por el operador si `HorarioDB.aula_asignada_manualmente=True`. `⊥` si no hay pin. Sólo se propaga a R9 cuando `respetar_ediciones_manuales=True`. | `HorarioDB.aula_id`, `aula_asignada_manualmente`. |
-| `tol_over ∈ [0, 1]` | Fracción de la capacidad que la sobre-ocupación puede exceder sin penalidad. Default 0. | `LPConfig.tol_over`. |
-| `tol_under ∈ [0, 1]` | Fracción de la capacidad que la sub-ocupación puede tener sin penalidad. Default 0.20. | `LPConfig.tol_under`. |
-| `λ_over` | Peso de la sobre-ocupación en el objetivo. Default 10. | `LPConfig.lambda_over`. |
+| `tol_over ∈ [0, 1]` | Fracción de la capacidad que la sobre-ocupación puede exceder sin penalidad. Default 0.10. | `LPConfig.tol_over`. |
+| `tol_under ∈ [0, 1]` | Fracción de la capacidad que la sub-ocupación puede tener sin penalidad. Default 0.35. | `LPConfig.tol_under`. |
+| `λ_over` | Peso de la sobre-ocupación en el objetivo. Default 25. | `LPConfig.lambda_over`. |
 | `λ_under` | Peso de la sub-ocupación en el objetivo. Default 1. | `LPConfig.lambda_under`. |
-| `λ_sede_pref` | Peso del término blando de preferencia de sede (R10). Aplica sólo a horarios cuyo grupo corre en modo BLANDO. Default 5. | `LPConfig.lambda_sede_pref`. |
+| `λ_sede_pref` | Peso del término blando de preferencia de sede (R10). Aplica sólo a horarios cuyo grupo corre en modo BLANDO. Default 15. | `LPConfig.lambda_sede_pref`. |
 | `λ_intersede` | **No implementado.** Peso del término blando de intersede (variante blanda de R11). No se ofrece en la interfaz y vale siempre 0. | `LPConfig.lambda_intersede`. |
 | `margen_min_intersede_minutos` | Umbral en minutos para considerar dos horarios contiguos "en riesgo" de traslado imposible. Default 30. Con 0 se desactiva R11. | `LPConfig.margen_min_intersede_minutos`. |
-| `forzar_misma_sede_por_comision ∈ {False, True}` | Toggle que activa R12 (todos los horarios de una comisión en la misma sede). | `LPConfig.forzar_misma_sede_por_comision`. |
+| `forzar_misma_sede_por_comision ∈ {False, True}` | Toggle que activa R12 (todos los horarios de una comisión en la misma sede). Default True (criterio del informe). | `LPConfig.forzar_misma_sede_por_comision`. |
 | `strict_r5 ∈ {False, True}` | Modo de R4. Con `True` (default) valida horas de teoría y de laboratorio y admite virtuales al modelo con marca `no_ocupa_aula`. Con `False` (legacy) sólo valida laboratorio y filtra virtuales. | `LPConfig.strict_r5`. |
 | `respetar_ediciones_manuales ∈ {False, True}` | Si `True`, los pins manuales se aplican como restricciones duras R9. Default `True`. | `LPConfig.respetar_ediciones_manuales`. |
 
@@ -187,7 +187,7 @@ $$
 
 donde `H_BLANDO = {h ∈ H \ H_∅ : sede_pref(h) ≠ ⊥}` son los horarios cuyo grupo corre en modo BLANDO con lista blanda no vacía.
 
-El término asimétrico entre `λ_over` y `λ_under` refleja que sobre-ocupación es un problema físico (los alumnos no entran al aula) mientras que sub-ocupación es un problema económico (aula grande desaprovechada). Los defaults `λ_over = 10 · λ_under` codifican esa jerarquía.
+El término asimétrico entre `λ_over` y `λ_under` refleja que sobre-ocupación es un problema físico (los alumnos no entran al aula) mientras que sub-ocupación es un problema económico (aula grande desaprovechada). Los defaults `λ_over = 25 · λ_under` codifican esa jerarquía.
 
 El término de preferencia de sede sólo tiene efecto cuando el grupo del horario corre en modo BLANDO. En modo DURO no aparece porque la restricción R8 hace que sólo las sedes del set duro sean admisibles, y todas se consideran equivalentes al objetivo.
 
@@ -453,11 +453,11 @@ La función objetivo agrega tres términos con pesos distintos:
 
 | Término | Parámetro | Default | Cuándo aparece |
 |---|---|---|---|
-| Sobre-ocupación | `λ_over` | 10 | Siempre. |
+| Sobre-ocupación | `λ_over` | 25 | Siempre. |
 | Sub-ocupación | `λ_under` | 1 | Siempre. |
-| Preferencia de sede | `λ_sede_pref` | 5 | Sólo para horarios cuyo grupo corre en modo BLANDO y tiene sede preferida definida. |
+| Preferencia de sede | `λ_sede_pref` | 15 | Sólo para horarios cuyo grupo corre en modo BLANDO y tiene sede preferida definida. |
 
-La asimetría `λ_over = 10 · λ_under` codifica que sobre-ocupación es más grave que sub-ocupación. La razón operativa es que sobre-ocupación es un problema físico (alumnos no entran al aula) mientras que sub-ocupación es un problema económico (aula desaprovechada).
+La asimetría `λ_over = 25 · λ_under` codifica que sobre-ocupación es más grave que sub-ocupación. La razón operativa es que sobre-ocupación es un problema físico (alumnos no entran al aula) mientras que sub-ocupación es un problema económico (aula desaprovechada).
 
 El término blando de intersede (`λ_intersede`) **no está implementado**: no aparece en el objetivo, la interfaz no lo ofrece y la corrida lo deja siempre en 0. Queda reservado para una posible variante blanda de R11.
 

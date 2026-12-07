@@ -122,12 +122,12 @@ correr y se prefill desde la última corrida al reabrir la página
 
 | Parámetro | Default | Efecto |
 |---|---|---|
-| **Peso de sobre-ocupación (`λ_over`)** | 10 | Multiplicador del término `over[h]` en el objetivo. Cuanto más alto, más castiga cada inscripto que excede la capacidad del aula. |
+| **Peso de sobre-ocupación (`λ_over`)** | 25 | Multiplicador del término `over[h]` en el objetivo. Cuanto más alto, más castiga cada inscripto que excede la capacidad del aula. |
 | **Peso de sub-utilización (`λ_under`)** | 1 | Multiplicador del término `under[h]`. Cuanto más alto, más castiga cada asiento vacío respecto al umbral. |
-| **Tolerancia de sobre-ocupación (`tol_over`)** | 0 | Fracción de la capacidad que se admite exceder sin penalidad. Con 0, cualquier exceso cuenta. Con 0.1, se admite un 10 % sin castigo. |
-| **Tolerancia de sub-utilización (`tol_under`)** | 0.20 | Fracción de la capacidad que se admite dejar vacía sin penalidad. Con 0.20 (default) se acepta perder hasta un 20 % de asientos sin castigo. |
+| **Tolerancia de sobre-ocupación (`tol_over`)** | 0.10 | Fracción de la capacidad que se admite exceder sin penalidad. Con 0, cualquier exceso cuenta. Con 0.10 (default) se admite un 10 % sin castigo. |
+| **Tolerancia de sub-utilización (`tol_under`)** | 0.35 | Fracción de la capacidad que se admite dejar vacía sin penalidad. Con 0.35 (default) se acepta perder hasta un 35 % de asientos sin castigo. |
 
-**Regla mnemotécnica**: `λ_over = 10 · λ_under` codifica que
+**Regla mnemotécnica**: `λ_over = 25 · λ_under` codifica que
 sobrecupo es un problema físico (los alumnos no entran al aula)
 mientras que subutilización es un problema económico (aula grande
 desaprovechada). Bajar `λ_over` o subir `tol_over` afloja la
@@ -137,10 +137,10 @@ prioridad — a usar con criterio.
 
 | Parámetro | Default | Efecto |
 |---|---|---|
-| **Peso de preferencia de sede (`λ_sede_pref`)** | 5 | Multiplicador del término R10. Aplica sólo a horarios cuyo grupo corre en modo BLANDO. Cuanto más alto, más fuerte la preferencia por la primera sede de la lista blanda; con 0 se desactiva completamente. |
+| **Peso de preferencia de sede (`λ_sede_pref`)** | 15 | Multiplicador del término R10. Aplica sólo a horarios cuyo grupo corre en modo BLANDO. Cuanto más alto, más fuerte la preferencia por la primera sede de la lista blanda; con 0 se desactiva completamente. |
 | **Margen mínimo intersede (minutos)** | 30 | Umbral para detectar pares de horarios contiguos "en riesgo" que no dan tiempo para un traslado. Se aplica a R11 (pares de la misma comisión y pares de alumno del mismo grupo curricular). Con 0 se desactiva. |
-| **Forzar misma sede por comisión** | Off | Toggle que activa R12: todos los horarios de una misma comisión deben caer en la misma sede. Utíl cuando el docente no viaja entre sedes a mitad de semana. |
-| **Modos por grupo (DURO/BLANDO)** | Todos DURO | Sección desplegable donde por cada grupo de materias se elige el modo con el que corre en esta corrida. Se detalla en § 3. |
+| **Forzar misma sede por comisión** | On | Toggle que activa R12: todos los horarios de una misma comisión deben caer en la misma sede. Utíl cuando el docente no viaja entre sedes a mitad de semana. |
+| **Modos por grupo (DURO/BLANDO)** | El modo guardado en cada grupo | Sección donde por cada grupo de materias se ve (y se puede cambiar para esta corrida) el modo con el que corre. El modo de cada grupo se guarda en **Materias → 📦 Grupos** y trae de fábrica los valores del informe: BLANDO en F, Ingeniería Civil, Eléctrica, Electrónica, Mecánica, Lic. en Física, TUIA y Sin clasificar; DURO en el resto. Se detalla en § 3. |
 
 ### 2.4 Configuración avanzada
 
@@ -226,8 +226,9 @@ Debajo de cada radio se muestra el efecto textual:
 
 Al correr, cada radio se persiste en `LPConfig.modos_por_grupo` y
 se guarda con la corrida en `LPRunDB.details_json`. La próxima vez
-que se abra el panel, los modos vuelven a hidratarse desde la
-última corrida (§ 9).
+que se abra el panel, los radios arrancan con el modo guardado en
+cada grupo (editable en Materias → 📦 Grupos), no con el de la última
+corrida; la corrida sigue registrando el que se usó (§ 9).
 
 ### 3.5 Grupos bootstrapeados al inicializar la base
 
@@ -712,6 +713,10 @@ Cada corrida se persiste como un registro `LPRunDB` con:
 Al abrir Planes → Aulas, el panel del asignador se **prefill** con
 los parámetros de la última corrida del plan. Esto permite iterar
 sobre una misma configuración sin re-configurar todo cada vez.
+
+Sin corridas previas, el panel arranca con los valores de fábrica
+(`LPConfig()`: los del informe). Los **modos por grupo** no salen de la
+corrida sino del modo guardado en cada grupo.
 
 El prefill es **idempotente por-plan**: se apoya en un
 *fingerprint* calculado desde la última corrida en la base. Si el

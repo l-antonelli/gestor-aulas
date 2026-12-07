@@ -157,8 +157,8 @@ class TestSobreSubOcupacion:
         hor.aula_id = "a1"
         session.add(hor)
         session.commit()
-        m = compute_metricas_calidad(session, "plan-1")
-        # 20/30 = 0.67, tol_under_default = 0.20 → cap*(1-tol) = 24.
+        m = compute_metricas_calidad(session, "plan-1", tol_under=0.20)
+        # 20/30 = 0.67, tol_under = 0.20 → cap*(1-tol) = 24.
         # 20 < 24 → subutilizado.
         assert m.ocupacion.n_subutilizados == 1
         assert m.ocupacion.subutilizacion_total_asientos == 10
@@ -299,3 +299,35 @@ class TestIntegracionConLPReal:
         assert m.lp.fecha_ultima_corrida is not None
         # Después del LP, el horario tiene aula.
         assert m.cobertura.n_horarios_asignados == 1
+
+
+class TestSedePreferidaSegunElModoDelGrupo:
+    """Las métricas leen el modo guardado en el grupo (D-061, D-065): un grupo
+    BLANDO no filtra por sede (sin sede preferida a efectos de sets), uno DURO
+    con su sede declarada sí."""
+
+    def _plan_con_grupo(self, session, modo: str):
+        from src.services import grupo_materia_service as gsvc
+
+        ctx = _seed_plan(session)
+        grupo = gsvc.create_grupo(
+            session, "Grupo M1", sedes_duras=["S1"], modo_asignacion=modo,
+        )
+        materia = session.get(MateriaDB, "M1")
+        materia.grupo_id = grupo.id
+        hor = session.get(HorarioDB, ctx["horario_id"])
+        hor.aula_id = "a1"
+        session.add(materia)
+        session.add(hor)
+        session.commit()
+
+    def test_grupo_duro_con_su_sede_cuenta_como_sede_preferida(self, session):
+        self._plan_con_grupo(session, "DURO")
+        m = compute_metricas_calidad(session, "plan-1")
+        assert m.cobertura.n_horarios_en_sede_preferida == 1
+
+    def test_grupo_blando_no_filtra_por_sede(self, session):
+        self._plan_con_grupo(session, "BLANDO")
+        m = compute_metricas_calidad(session, "plan-1")
+        assert m.cobertura.n_horarios_sin_sede_preferida == 1
+        assert m.cobertura.n_horarios_en_sede_preferida == 0

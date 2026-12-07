@@ -44,6 +44,7 @@ from src.services.asignacion_aulas_helpers import (
     sede_preferida_desde_sets,
 )
 from src.services.grupo_materia_service import (
+    modos_de_los_grupos,
     sedes_admisibles_set_por_materia,
 )
 from src.services.plan_generation_service import (
@@ -129,6 +130,7 @@ def compute_metricas_calidad(
     *,
     umbral_carga_alta: float = 0.7,
     umbral_traslado_minutos: int = 30,
+    tol_under: Optional[float] = None,
 ) -> MetricasCalidad:
     """Computa el panel de métricas de calidad del plan.
 
@@ -146,6 +148,8 @@ def compute_metricas_calidad(
             la misma comisión para considerar el par como "traslado
             intersede" cuando quedan en sedes distintas. Debería
             coincidir con `LPConfig.margen_min_intersede_minutos`.
+        tol_under: tolerancia de subutilización con la que se cuenta un
+            horario como subutilizado. Por defecto la de `LPConfig()`.
 
     Returns:
         ``MetricasCalidad`` con las 4 familias pobladas.
@@ -226,14 +230,13 @@ def compute_metricas_calidad(
     # `asignacion_aulas_service.build_inputs`, sección R8). Todo se
     # resuelve por la materia y su grupo.
     #
-    # Nota: acá pasamos ``modos_por_grupo={}`` porque las métricas se
-    # calculan sobre una corrida ya persistida y no conocemos el modo
-    # con el que corrió el LP. Asumir DURO como default es coherente
-    # con el fallback del LP cuando no hay override por-grupo, y
-    # devuelve el filtro más restrictivo — coincide con lo que el
-    # inspector de la corrida muestra como "sedes duras".
+    # Nota: las métricas se calculan sobre una corrida ya persistida y no
+    # conocemos el modo con el que corrió el LP; se usa el modo guardado
+    # en cada grupo (D-061), que es el que el panel propone y el de fábrica
+    # (los del informe) salvo que alguien lo haya cambiado.
+    modos_grupos = modos_de_los_grupos(session)
     sedes_admis_por_materia: dict[str, Optional[set[str]]] = {
-        mc: sedes_admisibles_set_por_materia(session, mc)
+        mc: sedes_admisibles_set_por_materia(session, mc, modos_grupos)
         for mc in mat_codes
     }
 
@@ -273,7 +276,10 @@ def compute_metricas_calidad(
     # -------------------------------------------------------------------------
     # Familia B: sobre/sub ocupación
     # -------------------------------------------------------------------------
-    tol_under_default = 0.20  # coherente con LPConfig default
+    from src.services.asignacion_aulas_service import LPConfig
+    tol_under_default = (
+        LPConfig().tol_under if tol_under is None else tol_under
+    )
     ratios: list[float] = []
     peor_sobre = None
     peor_sub = None

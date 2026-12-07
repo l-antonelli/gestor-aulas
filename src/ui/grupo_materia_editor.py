@@ -410,6 +410,25 @@ def _render_editor_grupo(
             )
 
         st.divider()
+        # -- Modo con el que el asignador trata al grupo --
+        st.markdown("#### 🧭 Modo al asignar")
+        modo_edit = st.radio(
+            "Modo al asignar",
+            options=["DURO", "BLANDO"],
+            index=0 if grupo.modo_asignacion != "BLANDO" else 1,
+            horizontal=True,
+            key=f"grupo_modo_{grupo.id}",
+            label_visibility="collapsed",
+            help=(
+                "El modo que el panel del asignador propone para este grupo. "
+                "**DURO**: sólo se admiten las sedes del set duro. "
+                "**BLANDO**: no filtra por sede y prefiere la primera de la "
+                "lista blanda. En cada corrida se puede cambiar para esa "
+                "corrida sola."
+            ),
+        )
+
+        st.divider()
         # -- Sedes admisibles (modo DURO) --
         st.markdown("#### 🔒 Sedes admisibles (modo DURO)")
         st.caption(
@@ -562,6 +581,7 @@ def _render_editor_grupo(
                         chequear_pertenencia_asociadas=check_pert,
                         chequear_exclusividad_no_asociadas=check_excl,
                         chequear_completitud=check_compl,
+                        modo_asignacion=modo_edit,
                     )
                     st.success("Cambios guardados.")
                     st.session_state.pop(blandas_order_key, None)
