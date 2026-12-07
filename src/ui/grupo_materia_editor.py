@@ -277,6 +277,18 @@ def _render_selector_grupo(
 # =============================================================================
 
 
+def _descartar_cambios_del_grupo(
+    grupo_id: str, modo_guardado: str, blandas_order_key: str, blandas_source_key: str,
+) -> None:
+    """Callback de "↺ Descartar": vuelve la lista blanda y el radio de modo a lo
+    que hay en la base."""
+    st.session_state.pop(blandas_order_key, None)
+    st.session_state.pop(blandas_source_key, None)
+    st.session_state[f"grupo_modo_{grupo_id}"] = (
+        modo_guardado if modo_guardado in ("DURO", "BLANDO") else "DURO"
+    )
+
+
 def _render_editor_grupo(
     session: Session,
     sedes_db: list[SedeDB],
@@ -590,15 +602,16 @@ def _render_editor_grupo(
                 except ValueError as e:
                     st.error(str(e))
         with col_reset:
-            if st.button(
+            # Callback (no `pop` + `st.rerun()`): el navegador reenvía el valor
+            # del radio y pisa el borrado de la clave; asignar el valor de la
+            # base en el callback sí lo revierte (Streamlit 1.52).
+            st.button(
                 "↺ Descartar",
                 key=f"reset_{grupo.id}",
                 use_container_width=True,
-            ):
-                st.session_state.pop(blandas_order_key, None)
-                st.session_state.pop(blandas_source_key, None)
-                st.session_state.pop(f"grupo_modo_{grupo.id}", None)
-                st.rerun()
+                on_click=_descartar_cambios_del_grupo,
+                args=(grupo.id, grupo.modo_asignacion, blandas_order_key, blandas_source_key),
+            )
         with col_delete:
             tiene_materias = _grupo_tiene_materias(session, grupo.id)
             disabled = grupo.es_sin_clasificar or tiene_materias
