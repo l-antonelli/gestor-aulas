@@ -341,8 +341,9 @@ def _render_panel_calidad(plan_id: str, key_ns: str) -> None:
             "En sede preferida",
             m.cobertura.n_horarios_en_sede_preferida,
             help=(
-                "Horarios que cayeron en la sede natural de la "
-                "materia (lab o carrera). Cuanto más alto, mejor."
+                "Horarios que cayeron en la sede preferida de la "
+                "materia: la de su laboratorio o, si no tiene, la "
+                "primera sede de su grupo. Cuanto más alto, mejor."
             ),
         )
         c4.metric(
@@ -358,8 +359,9 @@ def _render_panel_calidad(plan_id: str, key_ns: str) -> None:
         if m.cobertura.n_horarios_sin_sede_preferida > 0:
             st.caption(
                 f"ℹ️ {m.cobertura.n_horarios_sin_sede_preferida} "
-                "horario(s) no tienen sede preferida configurada "
-                "(materias sin restricción de sede)."
+                "horario(s) no tienen sede preferida: su grupo no declara "
+                "sedes (lista de sedes vacía) y la materia no tiene "
+                "laboratorio que la fije."
             )
 
     # --- Fila 2: sobre/sub ocupación ---
@@ -388,7 +390,9 @@ def _render_panel_calidad(plan_id: str, key_ns: str) -> None:
             m.ocupacion.n_subutilizados,
             help=(
                 "Horarios donde el aula es notablemente más grande "
-                "que los inscriptos esperados (tol_under = 20%)."
+                "que los inscriptos esperados, con la tolerancia de "
+                "sub-utilización de la última corrida (sin corridas, la "
+                "de fábrica: 35 %)."
             ),
         )
         c4.metric(

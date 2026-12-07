@@ -302,23 +302,46 @@ class TestIntegracionConLPReal:
 
 
 class TestSedePreferidaSegunElModoDelGrupo:
-    """Las métricas leen el modo guardado en el grupo (D-061, D-065): un grupo
-    BLANDO no filtra por sede (sin sede preferida a efectos de sets), uno DURO
-    con su sede declarada sí."""
+    """Las métricas cuentan la sede preferida como el asignador (D-061, D-067):
+    el modo sale de la última corrida (y del grupo si no hay corrida); un grupo
+    DURO prefiere la primera sede de su set y uno BLANDO la primera de su lista
+    blanda, no "ninguna"."""
 
-    def _plan_con_grupo(self, session, modo: str):
+    def _plan_con_grupo(self, session, modo: str, aula_del_horario: str = "a1"):
+        from src.database.models import AulaDB, SedeDB
         from src.services import grupo_materia_service as gsvc
 
         ctx = _seed_plan(session)
+        session.add(SedeDB(id="S2", nombre="Sede 2"))
+        session.add(AulaDB(
+            id="a2", sede_id="S2", codigo_aula="A2", nombre="A2",
+            capacidad=30, tipo="teorica",
+        ))
+        session.commit()
         grupo = gsvc.create_grupo(
-            session, "Grupo M1", sedes_duras=["S1"], modo_asignacion=modo,
+            session, "Grupo M1", sedes_duras=["S1"],
+            sedes_blandas_ordenadas=["S1", "S2"], modo_asignacion=modo,
         )
         materia = session.get(MateriaDB, "M1")
         materia.grupo_id = grupo.id
         hor = session.get(HorarioDB, ctx["horario_id"])
-        hor.aula_id = "a1"
+        hor.aula_id = aula_del_horario
         session.add(materia)
         session.add(hor)
+        session.commit()
+        return grupo
+
+    def _corrida(self, session, *, modos=None, tol_under=0.35):
+        import json
+        from src.database.models import LPRunDB
+
+        session.add(LPRunDB(
+            plan_cursada_id="plan-1", fecha_desde=date(2026, 3, 9), status="optimal",
+            tol_under=tol_under,
+            details_json=json.dumps({"veredicto": {"restricciones_activas": {
+                "tol_under": tol_under, "modos_por_grupo": modos or {},
+            }}}),
+        ))
         session.commit()
 
     def test_grupo_duro_con_su_sede_cuenta_como_sede_preferida(self, session):
@@ -326,8 +349,77 @@ class TestSedePreferidaSegunElModoDelGrupo:
         m = compute_metricas_calidad(session, "plan-1")
         assert m.cobertura.n_horarios_en_sede_preferida == 1
 
-    def test_grupo_blando_no_filtra_por_sede(self, session):
-        self._plan_con_grupo(session, "BLANDO")
+    def test_grupo_blando_cuenta_la_primera_sede_blanda_como_preferida(self, session):
+        self._plan_con_grupo(session, "BLANDO", aula_del_horario="a1")
+        m = compute_metricas_calidad(session, "plan-1")
+        assert m.cobertura.n_horarios_en_sede_preferida == 1
+        assert m.cobertura.n_horarios_sin_sede_preferida == 0
+
+    def test_grupo_blando_en_otra_sede_es_alternativa(self, session):
+        self._plan_con_grupo(session, "BLANDO", aula_del_horario="a2")
+        m = compute_metricas_calidad(session, "plan-1")
+        assert m.cobertura.n_horarios_en_sede_alternativa == 1
+        assert m.cobertura.n_horarios_en_sede_preferida == 0
+
+    def test_grupo_blando_sin_lista_blanda_queda_sin_sede_preferida(self, session):
+        from src.services import grupo_materia_service as gsvc
+
+        grupo = self._plan_con_grupo(session, "BLANDO")
+        gsvc.update_grupo(session, grupo.id, sedes_blandas_ordenadas=[])
         m = compute_metricas_calidad(session, "plan-1")
         assert m.cobertura.n_horarios_sin_sede_preferida == 1
-        assert m.cobertura.n_horarios_en_sede_preferida == 0
+
+    def test_la_ultima_corrida_manda_sobre_el_modo_del_grupo(self, session):
+        """El grupo quedó BLANDO pero la corrida se hizo con el grupo en DURO:
+        las métricas describen la asignación que existe."""
+        grupo = self._plan_con_grupo(session, "BLANDO", aula_del_horario="a2")
+        self._corrida(session, modos={grupo.id: "DURO"})
+        m = compute_metricas_calidad(session, "plan-1")
+        # DURO con set {S1}: el horario en S2 es alternativo.
+        assert m.cobertura.n_horarios_en_sede_alternativa == 1
+
+    def test_sin_corrida_vale_el_modo_del_grupo(self, session):
+        self._plan_con_grupo(session, "DURO", aula_del_horario="a2")
+        m = compute_metricas_calidad(session, "plan-1")
+        assert m.cobertura.n_horarios_en_sede_alternativa == 1
+
+
+class TestToleranciaDeSubutilizacionDeLaCorrida:
+    """H2 (D-067): `tol_under` sale de la última corrida; sin corrida, el de
+    `LPConfig`; un valor explícito gana sobre los dos."""
+
+    def _horario_en_aula_grande(self, session):
+        ctx = _seed_plan(session)  # aula de 30, 20 esperados: 67 % de ocupación
+        hor = session.get(HorarioDB, ctx["horario_id"])
+        hor.aula_id = "a1"
+        session.add(hor)
+        session.commit()
+
+    def _corrida(self, session, tol_under):
+        from src.database.models import LPRunDB
+
+        session.add(LPRunDB(
+            plan_cursada_id="plan-1", fecha_desde=date(2026, 3, 9), status="optimal",
+            tol_under=tol_under,
+        ))
+        session.commit()
+
+    def test_con_la_corrida_en_020_el_horario_cuenta_como_subutilizado(self, session):
+        self._horario_en_aula_grande(session)
+        self._corrida(session, 0.20)
+        assert compute_metricas_calidad(session, "plan-1").ocupacion.n_subutilizados == 1
+
+    def test_con_la_corrida_en_035_no_cuenta(self, session):
+        self._horario_en_aula_grande(session)
+        self._corrida(session, 0.35)
+        assert compute_metricas_calidad(session, "plan-1").ocupacion.n_subutilizados == 0
+
+    def test_sin_corrida_vale_el_default_de_lpconfig(self, session):
+        self._horario_en_aula_grande(session)
+        assert compute_metricas_calidad(session, "plan-1").ocupacion.n_subutilizados == 0
+
+    def test_el_valor_explicito_gana_sobre_la_corrida(self, session):
+        self._horario_en_aula_grande(session)
+        self._corrida(session, 0.35)
+        m = compute_metricas_calidad(session, "plan-1", tol_under=0.20)
+        assert m.ocupacion.n_subutilizados == 1

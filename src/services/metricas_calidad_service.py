@@ -22,6 +22,7 @@ para que la UI arme el panel sin re-computar nada.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from datetime import time
 from typing import Any, Optional
@@ -44,7 +45,9 @@ from src.services.asignacion_aulas_helpers import (
     sede_preferida_desde_sets,
 )
 from src.services.grupo_materia_service import (
+    get_config_grupo,
     modos_de_los_grupos,
+    resolver_grupo_de_materia,
     sedes_admisibles_set_por_materia,
 )
 from src.services.plan_generation_service import (
@@ -149,7 +152,8 @@ def compute_metricas_calidad(
             intersede" cuando quedan en sedes distintas. Debería
             coincidir con `LPConfig.margen_min_intersede_minutos`.
         tol_under: tolerancia de subutilización con la que se cuenta un
-            horario como subutilizado. Por defecto la de `LPConfig()`.
+            horario como subutilizado. Por defecto la de la última corrida del
+            plan y, sin corridas, la de `LPConfig()`.
 
     Returns:
         ``MetricasCalidad`` con las 4 familias pobladas.
@@ -230,15 +234,40 @@ def compute_metricas_calidad(
     # `asignacion_aulas_service.build_inputs`, sección R8). Todo se
     # resuelve por la materia y su grupo.
     #
-    # Nota: las métricas se calculan sobre una corrida ya persistida y no
-    # conocemos el modo con el que corrió el LP; se usa el modo guardado
-    # en cada grupo (D-061), que es el que el panel propone y el de fábrica
-    # (los del informe) salvo que alguien lo haya cambiado.
+    # Las métricas describen la asignación que existe: modos y tolerancia salen
+    # de la última corrida del plan (como `_contar_desactualizados` del panel).
+    # El modo guardado en cada grupo (D-061) vale sólo para los grupos que la
+    # corrida no conoce, o si el plan no tiene corridas.
+    ultimo_run = session.exec(
+        select(LPRunDB)
+        .where(LPRunDB.plan_cursada_id == plan_id)
+        .order_by(LPRunDB.run_at.desc())  # type: ignore[attr-defined]
+    ).first()
     modos_grupos = modos_de_los_grupos(session)
-    sedes_admis_por_materia: dict[str, Optional[set[str]]] = {
-        mc: sedes_admisibles_set_por_materia(session, mc, modos_grupos)
-        for mc in mat_codes
-    }
+    if ultimo_run is not None:
+        try:
+            _ra = (json.loads(ultimo_run.details_json or "{}").get("veredicto", {}) or {}) \
+                .get("restricciones_activas", {}) or {}
+            modos_grupos.update(_ra.get("modos_por_grupo") or {})
+        except (ValueError, TypeError):
+            pass
+    if tol_under is None:
+        from src.services.asignacion_aulas_service import LPConfig
+        tol_under = (
+            ultimo_run.tol_under if ultimo_run is not None else LPConfig().tol_under
+        )
+
+    # Sede preferida como la regla del asignador: DURO -> primera sede de su
+    # set; BLANDO -> primera de su lista blanda (no "ninguna").
+    sedes_admis_por_materia: dict[str, Optional[set[str]]] = {}
+    for mc in mat_codes:
+        admis = sedes_admisibles_set_por_materia(session, mc, modos_grupos)
+        grupo = resolver_grupo_de_materia(session, mc)
+        if admis is None and grupo is not None and modos_grupos.get(grupo.id) == "BLANDO":
+            blandas = get_config_grupo(session, grupo.id).sedes_blandas_ordenadas
+            if blandas:
+                admis = {blandas[0]}
+        sedes_admis_por_materia[mc] = admis
 
     def _sedes_admisibles_del_horario(h: HorarioDB) -> Optional[set[str]]:
         return sedes_admis_por_materia.get(h.codigo_materia)
@@ -276,10 +305,6 @@ def compute_metricas_calidad(
     # -------------------------------------------------------------------------
     # Familia B: sobre/sub ocupación
     # -------------------------------------------------------------------------
-    from src.services.asignacion_aulas_service import LPConfig
-    tol_under_default = (
-        LPConfig().tol_under if tol_under is None else tol_under
-    )
     ratios: list[float] = []
     peor_sobre = None
     peor_sub = None
@@ -313,7 +338,7 @@ def compute_metricas_calidad(
             }
             if peor_sobre is None or item["faltantes"] > peor_sobre["faltantes"]:
                 peor_sobre = item
-        elif insc < cap * (1 - tol_under_default):
+        elif insc < cap * (1 - tol_under):
             metricas.ocupacion.n_subutilizados += 1
             asientos_ociosos = int(cap - insc)
             metricas.ocupacion.subutilizacion_total_asientos += asientos_ociosos
@@ -403,12 +428,7 @@ def compute_metricas_calidad(
     # -------------------------------------------------------------------------
     # Familia D: estabilidad del LP + traslados intersede
     # -------------------------------------------------------------------------
-    # Último LPRun para leer metadata.
-    ultimo_run = session.exec(
-        select(LPRunDB)
-        .where(LPRunDB.plan_cursada_id == plan_id)
-        .order_by(LPRunDB.run_at.desc())  # type: ignore[attr-defined]
-    ).first()
+    # Último LPRun para leer metadata (ya cargado arriba).
     if ultimo_run is not None:
         metricas.lp.objetivo = ultimo_run.objective_value
         metricas.lp.tiempo_solve_segundos = ultimo_run.solver_seconds
