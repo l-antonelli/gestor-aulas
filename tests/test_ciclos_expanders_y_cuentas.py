@@ -160,8 +160,9 @@ def test_todas_las_cuentas_de_excepciones_coinciden(base_temporal):
     texto = _textos_pagina(at)
     assert _metrica(at, "🔶 Excepciones") == "2"
     assert "🔶 2 excepciones" in _titulo_carrera(at)
-    aviso = next(w.value for w in at.warning if "no coincide con el plan" in w.value)
-    assert "🔶 2 excepciones" in aviso
+    avisos = [m.value for m in at.markdown if "no coincide con el plan" in m.value]
+    assert len(avisos) == 1  # una sola vez (R1-08)
+    assert "🔶 2 excepciones" in avisos[0]
     assert "### ⚠️ El ciclo no coincide con el plan: faltan 1 dictado · sobran 0 · 🔶 2 excepciones" in texto
 
 
