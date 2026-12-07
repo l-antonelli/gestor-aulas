@@ -47,6 +47,63 @@ from src.ui.expander_estado import actualizar_abiertos, esta_abierto
 init_db()
 
 
+def _contar_dependientes_ciclo(session: Session, ciclo_id: str) -> dict[str, int]:
+    """Cuánto se lleva puesto borrar el ciclo (lo mismo que recorre
+    ``_delete_ciclo_cascade``): planes de cursada, comisiones, horarios,
+    clases y cronogramas."""
+    from sqlalchemy import func
+
+    plan_ids = list(session.exec(
+        select(PlanificacionCursadaDB.id).where(PlanificacionCursadaDB.ciclo_id == ciclo_id)
+    ).all())
+    n_comisiones = n_horarios = n_clases = 0
+    if plan_ids:
+        n_comisiones = session.exec(
+            select(func.count()).select_from(ComisionDB)
+            .where(ComisionDB.plan_cursada_id.in_(plan_ids))  # type: ignore[attr-defined]
+        ).one()
+        n_horarios = session.exec(
+            select(func.count()).select_from(HorarioDB)
+            .join(ComisionDB, HorarioDB.comision_id == ComisionDB.id)
+            .where(ComisionDB.plan_cursada_id.in_(plan_ids))  # type: ignore[attr-defined]
+        ).one()
+        n_clases = session.exec(
+            select(func.count()).select_from(ClaseDB)
+            .where(ClaseDB.plan_cursada_id.in_(plan_ids))  # type: ignore[attr-defined]
+        ).one()
+    n_cronogramas = session.exec(
+        select(func.count()).select_from(ScheduleDB).where(ScheduleDB.ciclo_id == ciclo_id)
+    ).one()
+    return {
+        "planes": len(plan_ids),
+        "comisiones": n_comisiones,
+        "horarios": n_horarios,
+        "clases": n_clases,
+        "cronogramas": n_cronogramas,
+    }
+
+
+def _texto_que_se_borra(ciclo_id: str, c: dict[str, int]) -> str:
+    """Frase para la confirmación: qué se pierde al borrar el ciclo."""
+    def n(cant: int, uno: str, varios: str) -> str:
+        return f"{cant} {uno if cant == 1 else varios}"
+
+    partes = [
+        n(c["planes"], "plan de cursada", "planes de cursada"),
+        n(c["comisiones"], "comisión", "comisiones"),
+        n(c["horarios"], "horario", "horarios"),
+    ]
+    if c["clases"]:
+        partes.append(n(c["clases"], "clase", "clases"))
+    if c["cronogramas"]:
+        partes.append(n(c["cronogramas"], "cronograma", "cronogramas"))
+    return (
+        f"Vas a eliminar el ciclo **{ciclo_id}** y con él: "
+        + ", ".join(partes)
+        + ". **No se puede deshacer.**"
+    )
+
+
 def _delete_ciclo_cascade(session: Session, ciclo_id: str) -> None:
     """Elimina un ciclo y todas sus entidades dependientes en orden."""
     # 1. Planificaciones: clases -> horarios -> comisiones -> planificacion
@@ -177,20 +234,51 @@ with tab_ciclos:
 
         st.divider()
         st.subheader("Eliminar Ciclo")
+        # Sin ciclo preseleccionado y en dos pasos: borrar un ciclo se lleva
+        # su plan de cursada completo y no tiene "deshacer".
         col1, col2 = st.columns([3, 1])
         with col1:
             ciclo_delete = st.selectbox(
                 "Seleccionar ciclo a eliminar",
                 options=ciclo_ids,
+                index=None,
+                placeholder="Elegí el ciclo que querés eliminar",
                 key="delete_ciclo"
             )
         with col2:
             st.write("")
             st.write("")
-            if st.button("Eliminar", type="secondary", key="btn_delete_ciclo"):
+            if st.button(
+                "Eliminar", type="secondary", key="btn_delete_ciclo",
+                disabled=ciclo_delete is None,
+            ):
+                st.session_state["ciclo_a_confirmar"] = ciclo_delete
+
+        # Si cambió la selección después del primer paso, se vuelve a empezar.
+        if st.session_state.get("ciclo_a_confirmar") != ciclo_delete:
+            st.session_state.pop("ciclo_a_confirmar", None)
+
+        if ciclo_delete is not None and st.session_state.get("ciclo_a_confirmar") == ciclo_delete:
+            with next(get_session()) as session:
+                cuenta = _contar_dependientes_ciclo(session, ciclo_delete)
+            st.warning(_texto_que_se_borra(ciclo_delete, cuenta), icon="⚠️")
+            col_si, col_no, _ = st.columns([2, 1, 3])
+            with col_si:
+                confirmar = st.button(
+                    f"Sí, eliminar {ciclo_delete}", type="primary",
+                    key="btn_confirm_delete_ciclo",
+                )
+            with col_no:
+                cancelar = st.button("Cancelar", key="btn_cancel_delete_ciclo")
+            if cancelar:
+                st.session_state.pop("ciclo_a_confirmar", None)
+                st.rerun()
+            if confirmar:
                 with next(get_session()) as session:
                     try:
                         _delete_ciclo_cascade(session, ciclo_delete)
+                        st.session_state.pop("ciclo_a_confirmar", None)
+                        st.session_state.pop("delete_ciclo", None)
                         st.success(f"Ciclo {ciclo_delete} eliminado")
                         st.rerun()
                     except Exception as e:
