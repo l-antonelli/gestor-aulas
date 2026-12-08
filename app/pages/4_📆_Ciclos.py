@@ -454,7 +454,15 @@ with tab_dictados:
             _cfg1.metric("Carreras", _cfg_n_carreras)
             _cfg2.metric("Planes", _cfg_n_planes)
             _cfg3.metric("Materias", _cfg_n_mats)
-            _cfg4.metric("Optativas", _cfg_n_optativas)
+            _cfg4.metric(
+                "Optativas en el catálogo",
+                _cfg_n_optativas,
+                help=(
+                    "Materias que figuran como optativas en el catálogo, "
+                    "estén o no dictadas en este ciclo. Los dictados "
+                    "optativos de este ciclo se cuentan más abajo."
+                ),
+            )
             _cfg5.metric(
                 "Recursado propio (Sí/No)",
                 _cfg_n_override,
@@ -748,7 +756,14 @@ with tab_dictados:
                     "títulos de abajo."
                 ),
             )
-            _ms3.metric("Optativas", len(_opt_codigos))
+            _ms3.metric(
+                "Dictados optativos",
+                len(_opt_codigos),
+                help=(
+                    "Optativas que tienen dictado en este ciclo (no es la "
+                    "cantidad de optativas del catálogo, que se ve arriba)."
+                ),
+            )
             _ms4.metric(
                 "🔶 Excepciones",
                 _n_exc,
