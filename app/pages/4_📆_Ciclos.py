@@ -12,6 +12,7 @@ from src.database.models import (
     ComisionDB, HorarioDB, ClaseDB, MateriaDB,
 )
 from src.database.crud import ciclo_crud
+from src.services.plan_generation_service import delete_plan_cascade
 from src.services.dictado_service import (
     borrar_dictado_de_ciclo,
     create_dictado_for_materia,
@@ -111,18 +112,9 @@ def _delete_ciclo_cascade(session: Session, ciclo_id: str) -> None:
         select(PlanificacionCursadaDB).where(PlanificacionCursadaDB.ciclo_id == ciclo_id)
     ).all()
     for plan in plans:
-        # Clases
-        clases = session.exec(select(ClaseDB).where(ClaseDB.plan_cursada_id == plan.id)).all()
-        for c in clases:
-            session.delete(c)
-        # Comisiones y sus horarios
-        comisiones = session.exec(select(ComisionDB).where(ComisionDB.plan_cursada_id == plan.id)).all()
-        for com in comisiones:
-            horarios = session.exec(select(HorarioDB).where(HorarioDB.comision_id == com.id)).all()
-            for h in horarios:
-                session.delete(h)
-            session.delete(com)
-        session.delete(plan)
+        # Mismo borrado que en Cursada: clases, horarios, comisiones y lo que
+        # sólo cuelga del plan (corridas del LP, conflictos ignorados, etc.).
+        delete_plan_cascade(session, plan.id, commit=False)
 
     # 2. Schedules: entries -> schedule
     # Bugfix (2026-09-22, task #340): borrar primero los shadows del

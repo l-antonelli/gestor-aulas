@@ -877,33 +877,44 @@ with tab_planes:
                     if st.button(
                         "🗑️ Eliminar",
                         key=f"lp_delete_{_plan.id}",
-                        help="Borra el plan y todo su contenido.",
+                        help=(
+                            "Borra el plan y todo su contenido (te pide "
+                            "confirmar antes)."
+                        ),
                     ):
+                        st.session_state["plan_a_eliminar"] = _plan.id
+
+                # Confirmación en dos pasos (R5-01): dice qué se borra.
+                if st.session_state.get("plan_a_eliminar") == _plan.id:
+                    from src.services.plan_generation_service import (
+                        contar_dependientes_plan,
+                        delete_plan_cascade,
+                        texto_que_se_borra_del_plan,
+                    )
+                    with next(get_session()) as _cs:
+                        _cuenta = contar_dependientes_plan(_cs, _plan.id)
+                    st.warning(
+                        texto_que_se_borra_del_plan(_plan.nombre, _cuenta),
+                        icon="⚠️",
+                    )
+                    _cf_si, _cf_no, _ = st.columns([2, 1, 3])
+                    with _cf_si:
+                        _confirma = st.button(
+                            f"Sí, eliminar {_plan.nombre}",
+                            type="primary",
+                            key=f"lp_delete_confirm_{_plan.id}",
+                        )
+                    with _cf_no:
+                        _cancela = st.button(
+                            "Cancelar", key=f"lp_delete_cancel_{_plan.id}",
+                        )
+                    if _cancela:
+                        st.session_state.pop("plan_a_eliminar", None)
+                        st.rerun()
+                    if _confirma:
                         with next(get_session()) as _ds:
-                            _clases = list(_ds.exec(
-                                select(ClaseDB)
-                                .where(ClaseDB.plan_cursada_id == _plan.id)
-                            ).all())
-                            for _c in _clases:
-                                _ds.delete(_c)
-                            _coms = list(_ds.exec(
-                                select(ComisionDB)
-                                .where(ComisionDB.plan_cursada_id == _plan.id)
-                            ).all())
-                            for _com in _coms:
-                                _hors = list(_ds.exec(
-                                    select(HorarioDB)
-                                    .where(HorarioDB.comision_id == _com.id)
-                                ).all())
-                                for _h in _hors:
-                                    _ds.delete(_h)
-                                _ds.delete(_com)
-                            _db_plan = _ds.get(
-                                PlanificacionCursadaDB, _plan.id,
-                            )
-                            if _db_plan:
-                                _ds.delete(_db_plan)
-                            _ds.commit()
+                            delete_plan_cascade(_ds, _plan.id)
+                        st.session_state.pop("plan_a_eliminar", None)
                         # Si borré el activo, resetear session_state.
                         if _is_active:
                             from src.ui.planes_sidebar import (
