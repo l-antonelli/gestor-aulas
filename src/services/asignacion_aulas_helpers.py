@@ -2191,3 +2191,26 @@ def validar_particion_factible(
                 ),
             })
     return problemas
+
+
+def clasificar_ocupacion(
+    insc: float, cap: float, tol_under: float,
+) -> str | None:
+    """Única definición de sobre/sub-ocupación de un horario (R5-04, D-080).
+
+    - ``"sobre"``: los inscriptos esperados superan la capacidad del aula.
+    - ``"sub"``: los inscriptos esperados quedan por debajo de
+      ``cap · (1 − tol_under)``.
+    - ``"ok"``: el resto.
+    - ``None``: el aula no tiene capacidad (no hay nada que clasificar).
+
+    Es la que usa "Calidad del resultado"; la corrida del asignador guarda el
+    mismo cálculo y las pantallas de Aulas lo muestran con el mismo criterio.
+    """
+    if cap <= 0:
+        return None
+    if insc > cap:
+        return "sobre"
+    if insc < cap * (1 - tol_under):
+        return "sub"
+    return "ok"

@@ -49,6 +49,7 @@ from src.services.asignacion_aulas_helpers import (
     HorarioSlot,
     InfeasibilityDiagnosis,
     ValidationResult,
+    clasificar_ocupacion,
     compute_compat,
     dentro_del_horario_de_sede,
     compute_simultaneidad_groups,
@@ -1317,14 +1318,16 @@ def _build_details_json(
         delta = cap - insc
         over = solution.over.get(h.id, 0.0)
         under = solution.under.get(h.id, 0.0)
-        if over > 1e-6:
-            estado = "sobre"
+        # Una sola definición (R5-04, D-080): la misma que "Calidad del
+        # resultado". ``over``/``under`` quedan como datos del solver.
+        estado = (
+            clasificar_ocupacion(insc, cap, config.tol_under)
+            if aula_id is not None else None
+        ) or "ok"
+        if estado == "sobre":
             n_sobre += 1
-        elif under > cap * config.tol_under + 1e-6 and aula_id is not None:
-            estado = "sub"
+        elif estado == "sub":
             n_sub += 1
-        else:
-            estado = "ok"
         detalle_horarios.append({
             "horario_id": h.id,
             "aula_id": aula_id,
@@ -1377,6 +1380,35 @@ def _build_details_json(
         "n_subutilizados": n_sub,
         "heatmap_por_sede": heatmap_por_sede,
     }
+
+
+def ocupacion_de_la_corrida(run: "LPRunDB") -> tuple[int, int]:
+    """``(sobre-ocupados, sub-utilizados)`` de una corrida con la definición
+    única de ``clasificar_ocupacion`` (R5-04, D-080).
+
+    Las corridas guardadas antes de D-080 traen contadores con la regla del
+    solver: se recuentan a partir de los inscriptos y la capacidad que la
+    corrida guardó por horario. Sin detalle, valen los contadores guardados.
+    """
+    try:
+        horarios = json.loads(run.details_json or "{}").get("horarios") or []
+    except (ValueError, TypeError):
+        horarios = []
+    if not horarios:
+        return run.n_clases_sobreocupadas, run.n_clases_subutilizadas
+    n_sobre = n_sub = 0
+    for h in horarios:
+        if h.get("aula_id") is None:
+            continue
+        estado = clasificar_ocupacion(
+            float(h.get("insc") or 0.0), float(h.get("cap") or 0.0),
+            run.tol_under,
+        )
+        if estado == "sobre":
+            n_sobre += 1
+        elif estado == "sub":
+            n_sub += 1
+    return n_sobre, n_sub
 
 
 def persist_run(

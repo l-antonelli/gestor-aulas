@@ -1686,79 +1686,34 @@ def _render_panel_fuera_sede_preferida(
     sede_map: dict,
     key_ns: str,
 ) -> None:
-    """Panel colapsable que lista los horarios asignados a un aula
-    que **NO** es la de la sede preferida del grupo BLANDO.
+    """Panel colapsable que lista los horarios asignados a una sede
+    **alternativa** (no la preferida de su materia).
 
-    Sólo aplica a grupos de materia corridos en modo BLANDO en la
-    última corrida del LP: en DURO no hay concepto de "preferida"
-    (todas las sedes del set duro son equivalentes al objetivo). En
-    BLANDO la primera sede de la lista blanda del grupo es la
-    preferida y el LP paga ``λ_sede_pref`` cada vez que asigna una
+    La sede preferida es la que define el asignador (laboratorio de la
+    materia, set DURO o primera sede blanda según el modo vigente del
+    grupo) y es la misma que cuenta "Calidad del resultado": un solo
+    conjunto, así las dos pantallas muestran el mismo número (R5-04).
+    En BLANDO el LP paga ``λ_sede_pref`` cada vez que asigna una
     alternativa. Esto expone esos casos para revisión.
     """
-    import json as _json
-    from src.database.models import LPRunDB, GrupoMateriaDB
-    from src.services.grupo_materia_service import (
-        get_config_grupo,
-        resolver_grupo_de_materia,
+    # Misma definición que "Calidad del resultado" (R5-04, D-080): el
+    # conjunto lo calcula `horarios_fuera_de_sede_preferida`.
+    from src.services.metricas_calidad_service import (
+        horarios_fuera_de_sede_preferida,
     )
 
-    # Buscar la config de modos_por_grupo de la última corrida.
-    last_run = session.exec(
-        select(LPRunDB)
-        .where(LPRunDB.plan_cursada_id == plan_id)
-        .order_by(LPRunDB.run_at.desc())  # type: ignore[attr-defined]
-        .limit(1)
-    ).first()
-    # Base: el modo guardado en cada grupo (sin corridas, o un grupo más
-    # nuevo que la corrida). La última corrida pisa: refleja cómo se asignó.
-    from src.services.grupo_materia_service import modos_de_los_grupos
-    modos_por_grupo: dict[str, str] = modos_de_los_grupos(session)
-    if last_run is not None:
-        try:
-            d = _json.loads(last_run.details_json or "{}")
-            ra = (d.get("veredicto", {}) or {}).get(
-                "restricciones_activas", {},
-            )
-            modos_por_grupo.update(ra.get("modos_por_grupo") or {})
-        except (ValueError, TypeError):
-            pass
-
-    # Resolver, por cada materia del plan, si su grupo estaba BLANDO
-    # y cuál era su sede preferida (primera sede de la lista blanda).
-    materias_del_plan = sorted({
-        c.materia_codigo for c in com_map.values()
-    })
-    sede_pref_por_materia: dict[str, str] = {}
-    for mc in materias_del_plan:
-        grupo = resolver_grupo_de_materia(session, mc)
-        if grupo is None:
-            continue
-        modo = modos_por_grupo.get(grupo.id, "DURO")
-        if modo != "BLANDO":
-            continue
-        cfg = get_config_grupo(session, grupo.id)
-        if cfg.sedes_blandas_ordenadas:
-            sede_pref_por_materia[mc] = cfg.sedes_blandas_ordenadas[0]
-
-    # Contar horarios asignados a un aula cuya sede NO es la
-    # preferida (para materias en grupo BLANDO).
     fuera: list[dict] = []
-    for h in horarios_db:
-        if h.aula_id is None:
-            continue
-        sede_pref = sede_pref_por_materia.get(h.codigo_materia)
-        if sede_pref is None:
-            continue
-        aula = aula_map.get(h.aula_id)
-        if aula is None or aula.sede_id == sede_pref:
+    for item in horarios_fuera_de_sede_preferida(session, plan_id):
+        h = item["horario"]
+        aula = aula_map.get(h.aula_id) if h.aula_id else None
+        if aula is None:
             continue
         com = com_map.get(h.comision_id)
         fuera.append({
             "horario": h,
             "aula": aula,
-            "sede_asignada": aula.sede_id,
-            "sede_preferida": sede_pref,
+            "sede_asignada": item["sede_asignada"],
+            "sede_preferida": item["sede_preferida"],
             "comision_num": com.numero if com else None,
             "comision_nombre": com.nombre if com else "?",
         })

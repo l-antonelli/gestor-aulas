@@ -16,6 +16,7 @@ import pandas as pd
 import streamlit as st
 from sqlmodel import Session, select
 
+from src.services.asignacion_aulas_helpers import clasificar_ocupacion
 from src.database.models import (
     AulaDB,
     LPRunDB,
@@ -743,7 +744,6 @@ def _build_dataframe(
 
     # Umbrales del último run (para clasificar sobre/sub-ocupación de
     # forma consistente con la corrida vigente).
-    tol_over = run.tol_over
     tol_under = run.tol_under
 
     rows = []
@@ -754,16 +754,9 @@ def _build_dataframe(
         cap = aula.capacidad if aula else 0
         insc = float(esperados_por_com.get(h.comision_id, 0.0) or 0.0)
         delta = cap - insc
-        # Estado consistente con LP: sobre si cap < insc*(1-tol_over),
-        # sub si cap > insc*(1+tol_under), ok en el medio.
-        if insc <= 0:
-            estado = "ok"
-        elif cap < insc * (1 - tol_over):
-            estado = "sobre"
-        elif cap > insc * (1 + tol_under):
-            estado = "sub"
-        else:
-            estado = "ok"
+        # Una sola definición (R5-04, D-080): la misma que "Calidad del
+        # resultado" y que guarda la corrida.
+        estado = clasificar_ocupacion(insc, cap, tol_under) or "ok"
         rows.append({
             "Materia": mat.nombre if mat else h.codigo_materia,
             "Comisión": com.nombre if com else "?",
