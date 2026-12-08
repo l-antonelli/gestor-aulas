@@ -1005,8 +1005,10 @@ with tab_planes:
                 "**Paso 1: Seleccionar cronograma y crear borrador**"
             )
             st.caption(
-                "Solo se pueden usar cronogramas **validados y "
-                "vigentes** (sin cambios desde la última validación). "
+                "Se pueden usar cronogramas **validados y vigentes** (sin "
+                "cambios desde la última validación). Si tienen problemas "
+                "de contenido (faltantes, conflictos), podés generar el "
+                "plan igual confirmando la lista de problemas. "
                 "Al continuar, se crea un plan **borrador** (inactivo) "
                 "con las comisiones y horarios derivados. En el paso "
                 "siguiente lo podés editar libremente sin afectar al "
@@ -1045,9 +1047,16 @@ with tab_planes:
                     "Cargá uno desde **📅 Cronogramas**."
                 )
             else:
-                _w_valid_ids = [
+                _w_ok_ids = [
                     sid for sid, s in _w_sched_status.items() if s["ok"]
                 ]
+                # R5-03: validados y al día pero con problemas de contenido
+                # se pueden usar previa confirmación explícita.
+                _w_aviso_ids = [
+                    sid for sid, s in _w_sched_status.items()
+                    if not s["ok"] and s["estado"].generable_con_advertencia
+                ]
+                _w_valid_ids = _w_ok_ids + _w_aviso_ids
                 if not _w_valid_ids:
                     from src.services.cronograma_validation_service import (
                         explicar_cronogramas_no_listos,
@@ -1062,7 +1071,7 @@ with tab_planes:
                         )
                 else:
                     _sel_sched_w = st.selectbox(
-                        "Cronograma (solo validados y vigentes)",
+                        "Cronograma (validados y vigentes)",
                         options=_w_valid_ids,
                         format_func=lambda sid: (
                             f"{_w_sched_status[sid]['badge']} — "
@@ -1071,9 +1080,28 @@ with tab_planes:
                         key="wizard_sel_sched",
                     )
 
+                    _w_acepta_problemas = True
+                    if _sel_sched_w in _w_aviso_ids:
+                        from src.services.cronograma_validation_service import (
+                            texto_advertencia_generar_plan,
+                        )
+                        _w_est = _w_sched_status[_sel_sched_w]
+                        st.warning(
+                            texto_advertencia_generar_plan(
+                                _w_est["schedule"].nombre,
+                                _w_est["estado"].problemas,
+                            ),
+                            icon="⚠️",
+                        )
+                        _w_acepta_problemas = st.checkbox(
+                            "Entiendo los problemas y quiero generar el "
+                            "plan igual",
+                            key=f"wizard_acepta_problemas_{_sel_sched_w}",
+                        )
+
                     _no_validos = [
                         (sid, s) for sid, s in _w_sched_status.items()
-                        if not s["ok"]
+                        if sid not in _w_valid_ids
                     ]
                     if _no_validos:
                         with st.expander(
@@ -1125,7 +1153,10 @@ with tab_planes:
                         "Crear borrador y continuar →",
                         type="primary",
                         key="wizard_create_draft",
-                        disabled=not _w_nombre.strip(),
+                        disabled=(
+                            not _w_nombre.strip()
+                            or not _w_acepta_problemas
+                        ),
                     ):
                         from src.services.plan_generation_service import (
                             preview_plan_from_schedule,
