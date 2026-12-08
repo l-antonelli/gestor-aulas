@@ -62,11 +62,11 @@ Type: filesandordirs; Name: "{app}\project"
 Type: filesandordirs; Name: "{app}\python"
 
 [Icons]
-Name: "{autoprograms}\Gestor de Aulas"; Filename: "{app}\lanzador.bat"; WorkingDir: "{app}"; Comment: "Sistema de Gestión de Aulas"
-Name: "{autodesktop}\Gestor de Aulas"; Filename: "{app}\lanzador.bat"; WorkingDir: "{app}"; Comment: "Sistema de Gestión de Aulas"; Tasks: desktopicon
+Name: "{autoprograms}\Gestor de Aulas"; Filename: "{app}\lanzador.bat"; WorkingDir: "{app}"; Comment: "Sistema de Gestión de Aulas"; Flags: runminimized
+Name: "{autodesktop}\Gestor de Aulas"; Filename: "{app}\lanzador.bat"; WorkingDir: "{app}"; Comment: "Sistema de Gestión de Aulas"; Tasks: desktopicon; Flags: runminimized
 
 [Run]
-Filename: "{app}\lanzador.bat"; WorkingDir: "{app}"; Description: "Abrir Gestor de Aulas ahora"; Flags: postinstall nowait skipifsilent shellexec
+Filename: "{app}\lanzador.bat"; WorkingDir: "{app}"; Description: "Abrir Gestor de Aulas ahora"; Flags: postinstall nowait skipifsilent shellexec runminimized
 
 [UninstallDelete]
 ; Incluye el entorno virtual (.venv) que crea uv en la primera corrida y no

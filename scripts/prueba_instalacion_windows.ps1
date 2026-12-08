@@ -137,6 +137,13 @@ Verificar (Test-Path $py) 'el instalador trae el Python de la app (python\python
 Verificar (Test-Path (Join-Path $app 'bin\uv.exe')) 'el instalador trae uv.exe'
 Verificar (Test-Path (Join-Path $app 'lanzador.bat')) 'el instalador deja el lanzador'
 
+# D-080: el acceso directo abre la consola minimizada (WindowStyle 7).
+$lnk = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Gestor de Aulas.lnk'
+Verificar (Test-Path $lnk) 'el instalador crea el acceso directo en el menú Inicio'
+$acceso = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
+Verificar ($acceso.TargetPath -like '*\lanzador.bat') 'el acceso directo apunta al lanzador'
+Verificar ($acceso.WindowStyle -eq 7) 'el acceso directo abre la consola minimizada (WindowStyle 7)'
+
 IniciarApp 'primera'
 Verificar (Test-Path $db) 'el primer arranque crea la base del usuario a partir de la semilla'
 
