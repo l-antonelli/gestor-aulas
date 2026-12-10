@@ -176,6 +176,21 @@ def test_el_mapa_guardado_en_la_corrida_usa_los_modos_de_la_corrida(session, ctx
     assert _celda(guardado, "S1", "demanda_dura") == 1
 
 
+# ------------------------------------------------ el inspector de franja
+
+def test_el_inspector_usa_las_mismas_sedes_que_el_mapa(session, ctx):
+    from src.ui.asignacion_resultado_ui import sedes_admisibles_del_inspector
+
+    blando = {ctx["gd"].id: "DURO", ctx["gb"].id: "BLANDO"}
+    assert sedes_admisibles_del_inspector(session, ["MD", "MB"], blando) == {
+        "MD": {"S1"}, "MB": None,
+    }
+    duro = {ctx["gd"].id: "DURO", ctx["gb"].id: "DURO"}
+    assert sedes_admisibles_del_inspector(session, ["MD", "MB"], duro) == {
+        "MD": {"S1"}, "MB": {"S1"},
+    }
+
+
 # ---------------------------------------- categoría "Peor caso" (la de fábrica)
 
 def test_peor_caso_tambien_tiene_la_vista_dura(session, ctx):

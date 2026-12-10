@@ -51,6 +51,7 @@ from src.services.asignacion_aulas_helpers import (
     ValidationResult,
     clasificar_ocupacion,
     texto_sin_causa_iis,
+    texto_no_probados_con_causa,
     compute_compat,
     dentro_del_horario_de_sede,
     compute_simultaneidad_groups,
@@ -1652,11 +1653,11 @@ def persist_run(
                     "infactibilidad (necesitás aplicar los dos "
                     "cambios juntos):\n" + "\n".join(_lineas)
                 )
-        _no_probados = iis.get("no_probados") or []
-        if _no_probados:
-            _iis_resumen += (
-                "\n\n⏱️ **No probado por tiempo** (el diagnóstico se corta "
-                "para no demorar minutos): " + ", ".join(_no_probados) + "."
+        if principal:
+            # Sin causa principal, `texto_sin_causa_iis` ya lista lo no
+            # probado: no se repite.
+            _iis_resumen += texto_no_probados_con_causa(
+                iis.get("no_probados") or [],
             )
         error_message = (
             (error_message + "\n\n" if error_message else "")

@@ -11,8 +11,6 @@ La lógica de cómputo vive en ``src/services/asignacion_aulas_service.py``.
 
 from __future__ import annotations
 
-from datetime import date
-
 import streamlit as st
 from sqlmodel import Session, select
 
@@ -714,20 +712,12 @@ def _render_config_form(
     plan = session.get(PlanificacionCursadaDB, plan_id)
     if plan is None:
         return None
-    from src.database.models import CicloDB
-    ciclo = session.get(CicloDB, plan.ciclo_id) if plan.ciclo_id else None
 
     # Prefill de session_state con los valores de la última corrida
     # del plan. Idempotente por (key_ns, plan_id): sólo aplica al
     # primer render; después Streamlit mantiene el estado y las
     # ediciones del usuario prevalecen.
     _cargar_defaults_desde_ultima_corrida(session, plan_id, key_ns)
-
-    # Por defecto se reasigna todo el ciclo: arranca en su inicio, no en hoy
-    # (un ciclo ya cursado con "hoy" no reasignaba nada, hallazgo 13).
-    default_fecha = date.today()
-    if ciclo is not None:
-        default_fecha = ciclo.fecha_inicio
 
     # Fuera del form: si el toggle "Respetar ediciones manuales" está
     # activo, mostramos la tabla de asignaciones ya marcadas como
@@ -814,33 +804,21 @@ def _render_config_form(
             )
 
         # -----------------------------------------------------------------
-        # Fecha de aplicación + toggle de manuales.
+        # Toggle de ediciones manuales. Ya no hay "Aplicar desde la fecha":
+        # el plan no tiene clases con fecha (D-098).
         # -----------------------------------------------------------------
         with st.container(border=True):
-            st.markdown("**📅 Alcance temporal y ediciones manuales**")
-            c_alcance1, c_alcance2 = st.columns(2)
-            with c_alcance1:
-                fecha_desde = st.date_input(
-                    "Aplicar desde la fecha",
-                    value=default_fecha,
-                    help=(
-                        "Las clases anteriores a esta fecha quedan "
-                        "intactas. Sólo se reasignan clases con "
-                        "fecha ≥ la elegida y no ejecutadas."
-                    ),
-                    key=f"{key_ns}_fecha_desde",
-                )
-            with c_alcance2:
-                respetar = st.toggle(
-                    "Respetar ediciones manuales",
-                    help=(
-                        "Si está activo, la asignación no pisa "
-                        "clases con aula elegida manualmente. "
-                        "Desactivalo sólo si querés re-asignar todo "
-                        "desde cero."
-                    ),
-                    key=f"{key_ns}_respetar",
-                )
+            st.markdown("**✋ Ediciones manuales**")
+            respetar = st.toggle(
+                "Respetar ediciones manuales",
+                help=(
+                    "Si está activo, la asignación no pisa "
+                    "clases con aula elegida manualmente. "
+                    "Desactivalo sólo si querés re-asignar todo "
+                    "desde cero."
+                ),
+                key=f"{key_ns}_respetar",
+            )
 
         # -----------------------------------------------------------------
         # Pesos y tolerancias de capacidad.
@@ -1027,7 +1005,7 @@ def _render_config_form(
         respetar_ediciones_manuales=bool(respetar),
         forzar_misma_sede_por_comision=bool(forzar_misma_sede),
         modos_por_grupo=modos_por_grupo,
-        fecha_desde=fecha_desde,
+        fecha_desde=None,
     )
 
 
@@ -1376,7 +1354,6 @@ def _render_veredicto(run: LPRunDB) -> None:
 
     with st.expander("⚙️ Configuración aplicada", expanded=False):
         st.write({
-            "Aplicar desde la fecha": run.fecha_desde.isoformat(),
             "Peso sobre-ocupación": run.lambda_over,
             "Peso sub-utilización": run.lambda_under,
             "Tolerancia sobre-ocupación": run.tol_over,
@@ -1787,25 +1764,17 @@ def _fragmento_mapa(plan_id: str, key_ns: str) -> None:
     completa del script) y lee los modos DURO/BLANDO de los radios del
     formulario, que viven en ``session_state``.
     """
-    import json
-
     from src.database.connection import get_session
     from src.ui.asignacion_resultado_ui import render_mapa
 
     with next(get_session()) as sesion:
         latest = get_latest_run(sesion, plan_id)
-        respaldo = None
-        if latest is not None:
-            respaldo = json.loads(
-                latest.details_json or "{}"
-            ).get("heatmap_por_sede")
         render_mapa(
             sesion, plan_id, key_ns=f"{key_ns}_res",
             modos_por_grupo=_modos_efectivos(
                 sesion, key_ns, st.session_state,
             ),
             con_ocupacion=latest is not None,
-            heatmap_respaldo=respaldo,
         )
 
 

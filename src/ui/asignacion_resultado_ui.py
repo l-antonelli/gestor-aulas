@@ -962,6 +962,14 @@ def ratio_para_color(demanda: int, ratio: float) -> float:
     return ratio
 
 
+def ratio_de_celda(demanda: int, ratio: float, modo: str) -> float:
+    """Ratio con el que se pinta una celda. La regla del 1/1 sólo vale en
+    Saturación; en Ocupación 1/1 es "ocupado" y se pinta como tal."""
+    if modo == "saturacion":
+        return ratio_para_color(demanda, ratio)
+    return ratio
+
+
 def _mapa_caption(
     *, modo: str, vista: str, categoria: str, oferta: str,
 ) -> str:
@@ -1251,8 +1259,10 @@ def _render_heatmap_por_sede(
                     "es ésta. Si `dura > oferta` esa sede es "
                     "infactible.\n"
                     "**Preferida**: horarios cuya sede preferida "
-                    "es ésta (regla lab-first, luego carrera). Es "
-                    "el 'plan feliz'.\n"
+                    "es ésta: en un grupo BLANDO, la primera sede de "
+                    "su lista blanda; en los demás, la sede del "
+                    "laboratorio de la materia o, si no tiene, la "
+                    "primera sede de su grupo. Es el 'plan feliz'.\n"
                     "**Total sin sede**: cuenta simultáneos "
                     "ignorando sede. Cota global."
                 ),
@@ -1437,8 +1447,8 @@ def _render_heatmap_por_sede(
         max_oferta = 0
         for si in range(len(slots_v)):
             for di in range(len(dias)):
-                _r_color = ratio_para_color(
-                    int(demanda_v[si][di]), ratio_v[si][di],
+                _r_color = ratio_de_celda(
+                    int(demanda_v[si][di]), ratio_v[si][di], modo,
                 )
                 if _r_color > max_ratio:
                     max_ratio = _r_color
@@ -1577,7 +1587,7 @@ def _render_heatmap_por_sede(
                     # Si hay Hall violation, forzamos bucket rojo aunque
                     # el ratio numérico esté por debajo de 1.
                     bucket_final = (
-                        _bucket(ratio_para_color(d, r_)) if not hall_hit
+                        _bucket(ratio_de_celda(d, r_, modo)) if not hall_hit
                         else "saturado (>100%)"
                     )
                     long_rows.append({
@@ -2111,8 +2121,20 @@ def _dialog_editar_horario(
             st.rerun()
 
 
+def sedes_admisibles_del_inspector(
+    session: Session, materias_codes: list[str],
+    modos_por_grupo: Optional[dict[str, str]] = None,
+) -> dict[str, Optional[set[str]]]:
+    """Sedes admisibles por materia con los mismos modos DURO/BLANDO que el
+    mapa (``sedes_para_mapa``): el inspector cuenta lo mismo que el mapa."""
+    from src.services.grupo_materia_service import sedes_para_mapa
+
+    return sedes_para_mapa(session, materias_codes, modos_por_grupo)[0]
+
+
 def _render_inspector_franja(
     heatmap_sede: dict, plan_id: str, key_ns: str,
+    modos_por_grupo: Optional[dict[str, str]] = None,
 ) -> None:
     """Inspector de franja: dado uno o más días + slots, muestra los
     horarios que intersectan en un calendario semanal, coloreados por
@@ -2239,9 +2261,6 @@ def _render_inspector_franja(
         HorarioSlot as _HorarioSlot,
         horarios_que_intersectan_rango,
     )
-    from src.services.grupo_materia_service import (
-        sedes_admisibles_set_por_materia as _sedes_admis,
-    )
     from src.services.plan_generation_service import TimetableBlock
     from src.ui.calendar_render import render_timetable_calendar
     from src.database.crud import get_or_create_config
@@ -2305,9 +2324,9 @@ def _render_inspector_franja(
         ]
 
         # Sedes admisibles por materia.
-        sedes_admis_por_mat: dict[str, set[str] | None] = {
-            mc: _sedes_admis(_s, mc) for mc in materias_codes
-        }
+        sedes_admis_por_mat = sedes_admisibles_del_inspector(
+            _s, materias_codes, modos_por_grupo,
+        )
 
         # Lab compatibles por materia.
         lab_pairs = list(_s.exec(_select(_MateriaLabDB)).all())
@@ -3174,7 +3193,6 @@ def render_mapa(
     key_ns: str = "asig_res",
     modos_por_grupo: Optional[dict[str, str]] = None,
     con_ocupacion: bool = True,
-    heatmap_respaldo: Optional[dict] = None,
 ) -> None:
     """Mapa térmico por sede de un plan, con o sin corrida.
 
@@ -3185,14 +3203,13 @@ def render_mapa(
     (``con_ocupacion``).
 
     ``modos_por_grupo``: modos DURO/BLANDO del formulario (ver
-    ``_recompute_heatmap_por_sede_live``). ``heatmap_respaldo``: mapa
-    guardado en la última corrida, si el cálculo en vivo no da nada.
+    ``_recompute_heatmap_por_sede_live``). Si el cálculo en vivo no da
+    nada (plan sin horarios presenciales) se avisa: el mapa guardado en una
+    corrida vieja no sirve de respaldo (no tiene las vistas actuales).
     """
     heatmap_sede = _recompute_heatmap_por_sede_live(
         session, plan_id, modos_por_grupo,
     )
-    if heatmap_sede is None:
-        heatmap_sede = heatmap_respaldo
     if not heatmap_sede:
         st.info(
             "El plan no tiene horarios presenciales cargados: no hay "
@@ -3260,6 +3277,7 @@ def render_mapa(
                         heatmap_sede,
                         plan_id=plan_id,
                         key_ns=key_ns,
+                        modos_por_grupo=modos_por_grupo,
                     )
         else:
             heatmap_ocup = _compute_heatmap_ocupacion_live(

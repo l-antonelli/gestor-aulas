@@ -1,10 +1,8 @@
 """Hora local de la corrida, fecha por defecto y textos del panel del
-asignador (hallazgos 5, 12 y 13 de la revisión, 2026-12-09).
+asignador (hallazgos 5 y 12 de la revisión, 2026-12-09).
 
 - 5: la corrida guarda `run_at` en UTC y la pantalla lo mostraba tal cual:
   una corrida de las 14:23 hora argentina figuraba como 17:23.
-- 13: "Aplicar desde la fecha" arrancaba en hoy aunque el ciclo ya estuviera
-  cursado.
 - 12: λ, R4, R10, "pigeonhole" y "Hall" en los textos de pantalla.
 """
 
@@ -104,30 +102,6 @@ def test_las_metricas_muestran_la_hora_local_de_la_ultima_corrida(zona_argentina
         s.commit()
         m = compute_metricas_calidad(s, "plan-1")
     assert m.lp.fecha_ultima_corrida == "2026-12-09 14:29"
-
-
-# ----------------------------------------------------------------- hallazgo 13
-
-def _script_form(db_path: str) -> None:
-    from sqlmodel import Session, create_engine
-
-    from src.ui.asignacion_panel import _render_config_form
-    from tests.test_asignacion_panel_modos import _preparar_base
-
-    _preparar_base(db_path, False)
-    with Session(create_engine(f"sqlite:///{db_path}")) as s:
-        _render_config_form(s, "p1", "asig")
-
-
-def test_aplicar_desde_arranca_en_el_inicio_del_ciclo(tmp_path):
-    at = AppTest.from_function(
-        _script_form, args=(str(tmp_path / "db.sqlite"),), default_timeout=60,
-    )
-    at.run()
-    assert not at.exception
-    campo = next(d for d in at.date_input if d.key == "asig_fecha_desde")
-    # El ciclo de la base de prueba es 2026-1C: 1/3/2026 al 1/7/2026.
-    assert campo.value == date(2026, 3, 1)
 
 
 # ----------------------------------------------------------------- hallazgo 12

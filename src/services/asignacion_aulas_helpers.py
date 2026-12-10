@@ -2295,10 +2295,34 @@ _NOMBRES_PRUEBA_IIS = {
 }
 
 
+# Ejes que se combinan con "pasar un grupo a BLANDO" ("Grupo X + margen_cero").
+_NOMBRES_EJE_IIS = {
+    "sin_forzar_misma_sede": "sin forzar misma sede por comisión",
+    "margen_cero": "margen entre sedes en 0",
+}
+
+
 def nombre_prueba_iis(etiqueta: str) -> str:
-    """``"R8 · Grupo X"`` → ``"restricción de sede · Grupo X"``."""
+    """``"R8 · Grupo X"`` → ``"restricción de sede · Grupo X"``;
+    ``"Grupo X + margen_cero"`` → ``"Grupo X + margen entre sedes en 0"``."""
+    if " + " in etiqueta:
+        grupo, _, eje = etiqueta.rpartition(" + ")
+        return f"{grupo} + {_NOMBRES_EJE_IIS.get(eje, eje)}"
     codigo, sep, resto = etiqueta.partition(" · ")
     return _NOMBRES_PRUEBA_IIS.get(codigo, codigo) + sep + resto
+
+
+def texto_no_probados_con_causa(no_probados: list[str]) -> str:
+    """Aviso de pruebas sin hacer por tiempo, para agregar a un resumen que
+    ya tiene una causa principal. Sin causa principal no se usa: ahí
+    ``texto_sin_causa_iis`` ya lista lo no probado."""
+    if not no_probados:
+        return ""
+    return (
+        "\n\n⏱️ **No probado por tiempo** (el diagnóstico se corta para "
+        "no demorar minutos): "
+        + ", ".join(nombre_prueba_iis(n) for n in no_probados) + "."
+    )
 
 
 def texto_sin_causa_iis(no_probados: list[str]) -> str:
