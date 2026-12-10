@@ -940,6 +940,28 @@ def _render_aulas_libres_por_franja(
         )
 
 
+def oferta_efectiva(categoria: str, oferta: str) -> str:
+    """Oferta de labs que de verdad se aplica: "Sólo compatibles" existe
+    únicamente para la categoría Laboratorios (en Peor caso y Teóricas no
+    cambia nada, hallazgos 4 y 11)."""
+    return oferta if categoria == "laboratorio" else "catalogo"
+
+
+def mostrar_control_oferta(es_saturacion: bool, categoria: str) -> bool:
+    """El control "Oferta de labs" sólo se ofrece donde hace algo."""
+    return es_saturacion and categoria == "laboratorio"
+
+
+def ratio_para_color(demanda: int, ratio: float) -> float:
+    """Ratio con el que se pinta una celda. Un solo horario contra una sola
+    aula (1/1) da 1,00 pero no hay competencia: no es una alarma amarilla
+    (hallazgo 10). Con varios horarios, o con un horario que no cabe, el
+    ratio queda como está."""
+    if 0 < demanda <= 1 and 0 < ratio <= 1.0:
+        return min(ratio, 0.8)
+    return ratio
+
+
 def _mapa_caption(
     *, modo: str, vista: str, categoria: str, oferta: str,
 ) -> str:
@@ -961,16 +983,16 @@ def _mapa_caption(
             "Fuente: configuración del grupo de materias "
             "(**Materias → 📦 Grupos de materias**). "
             "Si demanda > oferta acá, esos horarios no se pueden "
-            "reubicar — **infactibilidad segura** y el LP va a "
-            "romper con seguridad."
+            "reubicar: **infactibilidad segura**, el asignador no "
+            "va a poder resolver."
         ),
         "preferida": (
             "Vista **Preferida**: cuenta los horarios cuya sede "
             "preferida es ésta (primera sede del grupo BLANDO). "
             "Fuente: modo BLANDO en **Materias → 📦 Grupos**. "
-            "Si demanda > oferta acá, el LP va a **desplazar** "
-            "algunos horarios a sedes alternativas — sube el término "
-            "`λ_sede_pref` del objetivo pero puede haber solución."
+            "Si demanda > oferta acá, el asignador va a **desplazar** "
+            "algunos horarios a sedes alternativas: sube el costo por "
+            "usar otra sede, pero puede haber solución."
         ),
         "total": (
             "Vista **Total sin sede**: cuenta simultáneos "
@@ -981,13 +1003,13 @@ def _mapa_caption(
         ),
     }.get(vista, "")
     txt_oferta = ""
-    if categoria in ("peor", "laboratorio"):
+    if categoria == "laboratorio":
         if oferta == "compatibles":
             txt_oferta = (
                 " · Oferta de labs = **sólo compatibles** con las "
-                "materias del pool. Detecta pigeonhole (más "
-                "materias que labs) + Hall (subconjunto Hall "
-                "atrapado en un pool chico). ⚠️ marca casos Hall. "
+                "materias de la franja. Detecta si hay más materias "
+                "que laboratorios compatibles, o un grupo de materias "
+                "que se queda sin laboratorio libre (⚠️). "
                 "Fuente: **Aulas → Ver detalle de laboratorio → "
                 "Materias que usan este laboratorio**."
             )
@@ -996,9 +1018,14 @@ def _mapa_caption(
                 " · Oferta de labs = **todo el catálogo** (sin "
                 "filtrar por compatibilidad con materias)."
             )
+    txt_aula = (
+        " · **Cuenta aulas, no plazas**: el sobre-cupo (más inscriptos "
+        "que lugares) se ve en **Sobre-ocupados** y en el detalle por "
+        "horario."
+    )
     return (
         f"{txt_vista}{txt_oferta} · Verde ≤80% · "
-        f"amarillo 80–100% · rojo >100%."
+        f"amarillo 80–100% · rojo >100%.{txt_aula}"
     )
 
 
@@ -1044,9 +1071,7 @@ def _render_heatmap_total_sin_sede(
 
     # Elegir oferta según el sub-control (labs). Para teóricas
     # oferta_compat == oferta.
-    usar_compat = (
-        oferta_sel == "compatibles" and cat_sel in ("peor", "laboratorio")
-    )
+    usar_compat = oferta_efectiva(cat_sel, oferta_sel) == "compatibles"
     demanda = cat_data["demanda"]
     if usar_compat and cat_sel == "laboratorio":
         oferta = cat_data.get("oferta_compat", cat_data["oferta"])
@@ -1098,12 +1123,14 @@ def _render_heatmap_total_sin_sede(
                 mats = hall_materias[si][di]
                 if mats:
                     hall_str = (
-                        "⚠️ Hall: {"
+                        "⚠️ Estas materias comparten laboratorios y no "
+                        "alcanzan: {"
                         + ", ".join(mats)
-                        + "} comparten un pool insuficiente."
+                        + "}."
                     )
             bucket_final = (
-                "saturado (>100%)" if hall_hit else _bucket(r_)
+                "saturado (>100%)" if hall_hit
+                else _bucket(ratio_para_color(d, r_))
             )
             prefix = "⚠️ " if hall_hit else ""
             long_rows.append({
@@ -1125,7 +1152,7 @@ def _render_heatmap_total_sin_sede(
         alt.Tooltip("demanda:Q", title="Horarios simultáneos"),
         alt.Tooltip("oferta:Q", title="Oferta agregada"),
         alt.Tooltip("ratio:Q", title="Ratio", format=".2f"),
-        alt.Tooltip("hall_msg:N", title="Alerta Hall"),
+        alt.Tooltip("hall_msg:N", title="Alerta de laboratorios"),
     ]
 
     n_teo_tot = oferta_total.get("teorica", 0)
@@ -1250,8 +1277,8 @@ def _render_heatmap_por_sede(
         # todas las aulas del tipo son compatibles, así que el modo
         # "compatibles" no cambia nada.
         oferta_sel = "catalogo"
-        muestra_oferta_control = (
-            es_saturacion and cat_sel in ("peor", "laboratorio")
+        muestra_oferta_control = mostrar_control_oferta(
+            es_saturacion, cat_sel,
         )
         if muestra_oferta_control:
             oferta_label = {
@@ -1276,12 +1303,13 @@ def _render_heatmap_por_sede(
                     "(unión). Detecta infactibilidades **estructurales**: "
                     "3 horarios que necesitan lab pero entre las "
                     "materias sólo hay 2 labs compatibles = celda "
-                    "roja. Además marca con ⚠️ los casos Hall — "
-                    "cuando un subconjunto de materias comparte "
-                    "un pool que no alcanza (aunque la unión "
-                    "global cierre)."
+                    "roja. Además marca con ⚠️ cuando un grupo de "
+                    "materias comparte laboratorios que no alcanzan "
+                    "(aunque el total de la franja cierre)."
                 ),
             )
+
+        oferta_sel = oferta_efectiva(cat_sel, oferta_sel)
 
         st.caption(
             _mapa_caption(
@@ -1405,8 +1433,11 @@ def _render_heatmap_por_sede(
         max_oferta = 0
         for si in range(len(slots_v)):
             for di in range(len(dias)):
-                if ratio_v[si][di] > max_ratio:
-                    max_ratio = ratio_v[si][di]
+                _r_color = ratio_para_color(
+                    int(demanda_v[si][di]), ratio_v[si][di],
+                )
+                if _r_color > max_ratio:
+                    max_ratio = _r_color
                     max_demanda = int(demanda_v[si][di])
                     max_oferta = int(oferta_v[si][di])
         if max_ratio > 1.0:
@@ -1415,8 +1446,13 @@ def _render_heatmap_por_sede(
             emoji = "🟡"
         else:
             emoji = "🟢"
-        if max_oferta > 0:
-            resumen = f"peor {max_demanda}/{max_oferta} ({max_ratio:.2f})"
+        if max_oferta > 0 and max_demanda <= 1:
+            resumen = f"peor {max_demanda}/{max_oferta}"
+        elif max_oferta > 0:
+            resumen = (
+                f"peor {max_demanda}/{max_oferta} "
+                f"({max_demanda / max_oferta:.2f})"
+            )
         else:
             resumen = "sin oferta"
         header = (
@@ -1495,10 +1531,10 @@ def _render_heatmap_por_sede(
                         mats = hall_materias[si][di]
                         if mats:
                             hall_str = (
-                                "⚠️ Hall: {"
+                                "⚠️ Estas materias comparten "
+                                "laboratorios y no alcanzan: {"
                                 + ", ".join(mats)
-                                + "} comparten un pool de labs "
-                                "insuficiente."
+                                + "}."
                             )
                     if d > 0:
                         abrev = _CAT_ABREV.get(cat_gan, "")
@@ -1533,7 +1569,10 @@ def _render_heatmap_por_sede(
 
                     # Si hay Hall violation, forzamos bucket rojo aunque
                     # el ratio numérico esté por debajo de 1.
-                    bucket_final = _bucket(r_) if not hall_hit else "saturado (>100%)"
+                    bucket_final = (
+                        _bucket(ratio_para_color(d, r_)) if not hall_hit
+                        else "saturado (>100%)"
+                    )
                     long_rows.append({
                         "slot": slot_label,
                         "dia": dia,
@@ -1592,7 +1631,7 @@ def _render_heatmap_por_sede(
                 alt.Tooltip(
                     "laboratorio_txt:N", title=_cat_desglose_lab,
                 ),
-                alt.Tooltip("hall_msg:N", title="Alerta Hall"),
+                alt.Tooltip("hall_msg:N", title="Alerta de laboratorios"),
                 alt.Tooltip("n_libres:Q", title="N° aulas libres"),
                 alt.Tooltip("aulas_libres:N", title=_libres_lbl),
             ]
@@ -2520,9 +2559,9 @@ def _render_inspector_franja(
             f"fuera de esa franja para descomprimir.\n\n"
             f"📐 **Este número surge de la demanda proyectada** "
             f"según las **reglas y restricciones vigentes** del "
-            f"asignador (R8 sede admisible por carrera, R2 tipo de "
-            f"aula, R5 lab compatible, etc.) — asume que si el LP "
-            f"tuviera que resolver el plan hoy, N horarios no "
+            f"asignador (sedes admisibles por carrera, tipo de "
+            f"aula, laboratorio compatible, etc.): asume que si el "
+            f"asignador tuviera que resolver el plan hoy, N horarios no "
             f"encontrarían aula en esta sede. Es una **guía para "
             f"planificar la asignación automática**, no una "
             f"medición del estado actual de la DB.\n\n"
@@ -3014,10 +3053,10 @@ def _render_diagnostico_infactibilidad(
                     st.caption(
                         "Los cambios se aplican desde el selector "
                         "**🧭 Modo por grupo** del panel del asignador. "
-                        "Con BLANDO, el LP puede usar sedes alternativas "
-                        "de la lista blanda del grupo (pagando el "
-                        "costo *λ sede* por cada horario que se "
-                        "aleje de la preferida)."
+                        "Con BLANDO, el asignador puede usar sedes "
+                        "alternativas de la lista blanda del grupo "
+                        "(con un costo por cada horario que se aleje "
+                        "de la preferida)."
                     )
         else:
             st.warning(
@@ -3200,9 +3239,9 @@ def render_mapa(
                 key=_modo_key,
                 help=(
                     "**Saturación**: demanda vs oferta según las "
-                    "reglas vigentes del asignador (R8 sede "
-                    "admisible, R2 tipo, R5 lab). Sirve para "
-                    "planificar la corrida del LP.\n\n"
+                    "reglas vigentes del asignador (sedes admisibles, "
+                    "tipo de aula, laboratorios compatibles). Sirve "
+                    "para planificar la corrida del asignador.\n\n"
                     "**Ocupación**: aulas usadas vs total según el "
                     "estado actual del plan. Sirve para ver "
                     "concretamente cómo está ocupado el plan hoy."
