@@ -1374,6 +1374,10 @@ def _render_heatmap_por_sede(
         `oferta_sel`. Sólo cambia para labs; teóricas son iguales."""
         if oferta_sel == "compatibles":
             return cat_data.get("oferta_compat", cat_data["oferta"])
+        if vista_sel == "dura" and "oferta_dura" in cat_data:
+            # "Peor caso": la categoría que gana en Dura puede ser otra
+            # que la de Preferida, con su propia oferta.
+            return cat_data["oferta_dura"]
         return cat_data["oferta"]
 
     for sede_meta in sedes_con_demanda:
@@ -1481,7 +1485,10 @@ def _render_heatmap_por_sede(
         _lab_demanda_v = None
         _lab_oferta_v = None
         if cat_sel == "peor":
-            _cat_gan_raw = cat_data.get("cat_ganadora")
+            _cat_gan_raw = cat_data.get(
+                "cat_ganadora_dura" if vista_sel == "dura"
+                else "cat_ganadora"
+            ) or cat_data.get("cat_ganadora")
             if _cat_gan_raw:
                 _cat_gan_v = _cat_gan_raw[i0:i1 + 1]
             _teo = data_all[sede_id].get("teorica", {})

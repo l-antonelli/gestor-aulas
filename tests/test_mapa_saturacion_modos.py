@@ -78,10 +78,10 @@ def ctx_fixture(session):
     return ctx
 
 
-def _celda(heatmap: dict, sede: str, campo: str) -> int:
+def _celda(heatmap: dict, sede: str, campo: str, cat: str = "teorica"):
     si = heatmap["slots"].index("08:00-08:15")
     di = heatmap["dias"].index("Lunes")
-    return heatmap["data"][sede]["teorica"][campo][si][di]
+    return heatmap["data"][sede][cat][campo][si][di]
 
 
 # ---------------------------------------------------------------- helper puro
@@ -174,6 +174,33 @@ def test_el_mapa_guardado_en_la_corrida_usa_los_modos_de_la_corrida(session, ctx
         for campo in ("demanda_dura", "demanda_preferida"):
             assert _celda(guardado, sede, campo) == _celda(en_vivo, sede, campo)
     assert _celda(guardado, "S1", "demanda_dura") == 1
+
+
+# ---------------------------------------- categoría "Peor caso" (la de fábrica)
+
+def test_peor_caso_tambien_tiene_la_vista_dura(session, ctx):
+    """Sin esto, Dura en "Peor caso" (la categoría que se ve primero) mostraba
+    los números de Preferida: Pellegrini 29/25 en rojo con el texto
+    "infactibilidad segura" aunque la corrida resolvía."""
+    modos = {ctx["gd"].id: "DURO", ctx["gb"].id: "BLANDO"}
+    mapa = _recompute_heatmap_por_sede_live(
+        session, "plan-1", modos_por_grupo=modos,
+    )
+    assert _celda(mapa, "S1", "demanda_dura", "peor") == 1  # sólo MD
+    assert _celda(mapa, "S2", "demanda_dura", "peor") == 0
+    # La preferida de "peor" no cambia: MB prefiere S2.
+    assert _celda(mapa, "S1", "demanda", "peor") == 1
+    assert _celda(mapa, "S2", "demanda", "peor") == 1
+
+
+def test_peor_caso_dura_trae_su_oferta_y_su_categoria(session, ctx):
+    modos = {ctx["gd"].id: "DURO", ctx["gb"].id: "BLANDO"}
+    mapa = _recompute_heatmap_por_sede_live(
+        session, "plan-1", modos_por_grupo=modos,
+    )
+    assert _celda(mapa, "S1", "oferta_dura", "peor") == 2  # 2 aulas teóricas
+    assert _celda(mapa, "S1", "cat_ganadora_dura", "peor") == "teorica"
+    assert _celda(mapa, "S1", "ratio_dura", "peor") == 0.5
 
 
 # ------------------------------------------------------------ vista Máxima

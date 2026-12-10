@@ -1244,6 +1244,14 @@ def compute_heatmap_por_sede(
             "demanda": _zeros_i(),
             "oferta": _zeros_i(),
             "cat_ganadora": [["" for _ in range(n_dias)] for _ in range(n_slots)],
+            # Peor caso de la vista Dura: sin esto la vista Dura de "Peor
+            # caso" mostraba los números de la Preferida.
+            "ratio_dura": _zeros_f(),
+            "demanda_dura": _zeros_i(),
+            "oferta_dura": _zeros_i(),
+            "cat_ganadora_dura": [
+                ["" for _ in range(n_dias)] for _ in range(n_slots)
+            ],
         }
 
     # Inicializo data por sede.
@@ -1395,6 +1403,10 @@ def compute_heatmap_por_sede(
         peor_dem_cell = 0
         peor_of_cell = 0
         peor_cat_cell = ""
+        peor_ratio_dura_cell = 0.0
+        peor_dem_dura_cell = 0
+        peor_of_dura_cell = 0
+        peor_cat_dura_cell = ""
         for cat, datos in grupos.items():
             d_dura = len(datos["dura"])
             d_pref = len(datos["preferida"])
@@ -1448,6 +1460,20 @@ def compute_heatmap_por_sede(
                 peor_dem_cell = d_pref
                 peor_of_cell = o
                 peor_cat_cell = cat
+            if d_dura > 0 and (
+                r_dura > peor_ratio_dura_cell or (
+                    r_dura == peor_ratio_dura_cell
+                    and d_dura > peor_dem_dura_cell
+                )
+            ):
+                peor_ratio_dura_cell = r_dura
+                peor_dem_dura_cell = d_dura
+                peor_of_dura_cell = o
+                peor_cat_dura_cell = cat
+        data[sede]["peor"]["demanda_dura"][si][di] = peor_dem_dura_cell
+        data[sede]["peor"]["oferta_dura"][si][di] = peor_of_dura_cell
+        data[sede]["peor"]["ratio_dura"][si][di] = peor_ratio_dura_cell
+        data[sede]["peor"]["cat_ganadora_dura"][si][di] = peor_cat_dura_cell
         data[sede]["peor"]["demanda"][si][di] = peor_dem_cell
         data[sede]["peor"]["oferta"][si][di] = peor_of_cell
         data[sede]["peor"]["ratio"][si][di] = peor_ratio_cell
