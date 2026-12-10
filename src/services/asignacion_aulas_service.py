@@ -2047,7 +2047,7 @@ def _run_iis_relajacion(
                         "causa real**: ninguna materia con horas "
                         "de lab declaradas quedó con números "
                         "incoherentes. Cuando el modelo está "
-                        "infactible por falta de aulas (R3), "
+                        "infactible por falta de aulas, "
                         "relajar las horas teoría/lab también "
                         "ayuda al solver, pero como efecto "
                         "secundario, no como causa directa. Si "
@@ -2076,9 +2076,9 @@ def _run_iis_relajacion(
                         "causa real**: todos los horarios sin tipo "
                         "determinado tienen al menos un aula "
                         "compatible (teórica o laboratorio), así "
-                        "que el LP siempre puede decidir un tipo "
+                        "que el asignador siempre puede decidir un tipo "
                         "consistente. Cuando el modelo está "
-                        "infactible por falta de aulas (R3), "
+                        "infactible por falta de aulas, "
                         "permitir que un horario teórico vaya a un "
                         "lab también ayuda al solver, pero como "
                         "efecto secundario, no como causa directa."
@@ -2132,12 +2132,14 @@ def _run_iis_relajacion(
             # registra (antes se ocultaba y el diagnóstico no podía
             # señalar ningún grupo).
             import logging
-            logging.getLogger(__name__).exception("Falló la prueba de relajación de R8")
+            logging.getLogger(__name__).exception(
+                "Falló la prueba de relajación de la restricción de sede"
+            )
             detalles["R8"] = {
                 "feasible_relajado": False,
                 "es_falso_positivo": False,
                 "explicacion": (
-                    "No se pudo probar la relajación de R8 "
+                    "No se pudo probar la relajación de la restricción de sede "
                     f"({type(exc).__name__}: {exc})."
                 ),
             }
@@ -2390,7 +2392,7 @@ def _iss_r10_grupos_rescate(
             inputs_test = build_inputs(session, plan_id, cfg_test)
             prob_test, _ = build_model(inputs_test, cfg_test)
             if presupuesto is not None:
-                _ok = presupuesto.sondear(prob_test, f"R8 · {g.nombre}")
+                _ok = presupuesto.sondear(prob_test, f"Restricción de sede · {g.nombre}")
             else:
                 _ok = es_factible(prob_test, cfg_test)
             if _ok:

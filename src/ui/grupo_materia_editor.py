@@ -468,8 +468,8 @@ def _render_editor_grupo(
         st.markdown("#### 🎯 Sedes preferidas (modo BLANDO)")
         st.caption(
             "Cuando el asignador corre este grupo en modo BLANDO, la "
-            "**primera** sede es la preferida (cost 0), las **siguientes** "
-            "son alternativas con costo `λ_sede_pref` por horario "
+            "**primera** sede es la preferida (sin costo), las **siguientes** "
+            "son alternativas con un costo por horario "
             "desplazado. Reordenalas con ↑ / ↓."
         )
         # Re-hidratación: como fingerprint usamos la tupla ordenada de
@@ -501,8 +501,8 @@ def _render_editor_grupo(
 
         if not blandas_local:
             st.caption(
-                "_(Lista vacía — el modo BLANDO no aplica R10 para este "
-                "grupo.)_"
+                "_(Lista vacía — en modo BLANDO este grupo no tiene "
+                "sede preferida.)_"
             )
 
         for i, sede_id in enumerate(blandas_local):

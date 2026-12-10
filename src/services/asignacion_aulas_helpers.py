@@ -274,7 +274,7 @@ class InfeasibilityDiagnosis:
             )
         for item in self.hall_violators:
             msgs.append(
-                f"❌ Hall: {item['n_horarios']} horarios sólo pueden "
+                f"❌ Laboratorios compartidos: {item['n_horarios']} horarios sólo pueden "
                 f"ir a {item['n_aulas']} aula(s) en común "
                 f"(día {item['dia']}). "
                 f"Horarios: {', '.join(item['materias'])}; "
@@ -348,8 +348,8 @@ def diagnose_infeasibility(
 
             if es_r10:
                 razon = (
-                    "ningún aula admisible por R8 (restricción de "
-                    "sede por grupo de materias). Revisá las sedes "
+                    "ningún aula admisible por la restricción de "
+                    "sede del grupo de materias. Revisá las sedes "
                     "admisibles del grupo de la materia "
                     f"({h.materia_codigo})."
                 )

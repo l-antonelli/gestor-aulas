@@ -27,7 +27,8 @@ JERGA = re.compile(r"λ|\bR\d+\b|pigeonhole|\bHall\b", re.IGNORECASE)
 
 def _textos_de_pantalla(ruta: Path) -> list[tuple[int, str]]:
     """Cadenas del módulo que pueden llegar a la pantalla: todas menos las
-    docstrings y las claves cortas internas (``"R8"``)."""
+    docstrings y los códigos internos sin espacios (``"R8"``,
+    ``"compat-hall"``)."""
     arbol = ast.parse(ruta.read_text(encoding="utf-8"))
     docstrings: set[int] = set()
     for nodo in ast.walk(arbol):
@@ -45,6 +46,7 @@ def _textos_de_pantalla(ruta: Path) -> list[tuple[int, str]]:
             and isinstance(nodo.value, str)
             and id(nodo) not in docstrings
             and len(nodo.value) > 4
+            and re.search(r"\s", nodo.value)  # sin espacios = código interno
         ):
             out.append((nodo.lineno, nodo.value))
     return out

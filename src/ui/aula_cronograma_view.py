@@ -1693,7 +1693,7 @@ def _render_panel_fuera_sede_preferida(
     materia, set DURO o primera sede blanda según el modo vigente del
     grupo) y es la misma que cuenta "Calidad del resultado": un solo
     conjunto, así las dos pantallas muestran el mismo número (R5-04).
-    En BLANDO el LP paga ``λ_sede_pref`` cada vez que asigna una
+    En BLANDO el LP paga el peso de sede cada vez que asigna una
     alternativa. Esto expone esos casos para revisión.
     """
     # Misma definición que "Calidad del resultado" (R5-04, D-080): el
@@ -1731,8 +1731,8 @@ def _render_panel_fuera_sede_preferida(
     ):
         st.caption(
             "Horarios asignados a una sede **alternativa** en lugar "
-            "de la preferida de su grupo (modo BLANDO). El LP pagó "
-            "`λ_sede_pref` por cada uno, típicamente porque la sede "
+            "de la preferida de su grupo (modo BLANDO). El asignador "
+            "pagó un costo por cada uno, típicamente porque la sede "
             "preferida estaba saturada o no admitía el tipo de aula."
         )
         # Agrupar por (materia, sede alternativa) para lectura rápida.
@@ -1777,8 +1777,9 @@ def _render_panel_fuera_sede_preferida(
         st.caption(
             "Para forzar la sede preferida en la próxima corrida, "
             "podés: (a) agregar aulas del tipo necesario a la sede "
-            "preferida, (b) subir *λ sede* en el asignador para "
-            "castigar más las alternativas, o (c) revisar si el "
+            "preferida, (b) subir el peso de preferencia de sede en "
+            "el asignador para castigar más las alternativas, o "
+            "(c) revisar si el "
             "grupo debería quedar en modo DURO."
         )
 

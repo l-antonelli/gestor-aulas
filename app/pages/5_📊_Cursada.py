@@ -547,8 +547,8 @@ def _render_panel_calidad(plan_id: str, key_ns: str) -> None:
             help=(
                 "Valor de la función objetivo (menor es mejor). "
                 "Sirve para comparar corridas con configuraciones "
-                "distintas: si bajás λ_sede_pref y el objetivo se "
-                "mantiene, la corrida fue más flexible."
+                "distintas: si bajás el peso de preferencia de sede y "
+                "el objetivo se mantiene, la corrida fue más flexible."
             ),
         )
         c3.metric(

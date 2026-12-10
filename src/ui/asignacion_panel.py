@@ -17,6 +17,7 @@ import streamlit as st
 from sqlmodel import Session, select
 
 from src.services.asignacion_aulas_helpers import clasificar_ocupacion
+from src.services.factibilidad_service import nombre_regla
 from src.services.tiempo import formatear_hora_local
 from src.database.models import (
     ComisionDB,
@@ -300,7 +301,7 @@ def _render_check_factibilidad(
             )
             # Resumen por regla.
             resumen_texto = ", ".join(
-                f"**{codigo}**: {n}"
+                f"**{nombre_regla(codigo)}**: {n}"
                 for codigo, n in sorted(reporte.resumen_por_regla.items())
             )
             st.caption(f"Bloqueos por regla → {resumen_texto}")
@@ -309,7 +310,8 @@ def _render_check_factibilidad(
             for i, bloqueo in enumerate(reporte.bloqueos):
                 emoji = "🔴" if bloqueo.severidad == "bloqueante" else "🟡"
                 titulo = (
-                    f"{emoji} **{bloqueo.codigo_regla}** · {bloqueo.titulo}"
+                    f"{emoji} **{nombre_regla(bloqueo.codigo_regla)}** · "
+                    f"{bloqueo.titulo}"
                 )
                 with st.expander(titulo, expanded=(i < 3)):
                     st.markdown(bloqueo.detalle)
@@ -1255,7 +1257,7 @@ def _render_veredicto(run: LPRunDB) -> None:
             ):
                 for b in bloqueos[:10]:
                     st.markdown(
-                        f"**{b.get('codigo_regla', '?')}** · "
+                        f"**{nombre_regla(b.get('codigo_regla', '?'))}** · "
                         f"{b.get('titulo', '')}"
                     )
                     st.markdown(b.get("detalle", ""))
