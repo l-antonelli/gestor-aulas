@@ -2121,15 +2121,16 @@ def _dialog_editar_horario(
             st.rerun()
 
 
-def sedes_admisibles_del_inspector(
+def sedes_del_inspector(
     session: Session, materias_codes: list[str],
     modos_por_grupo: Optional[dict[str, str]] = None,
-) -> dict[str, Optional[set[str]]]:
-    """Sedes admisibles por materia con los mismos modos DURO/BLANDO que el
-    mapa (``sedes_para_mapa``): el inspector cuenta lo mismo que el mapa."""
+) -> tuple[dict[str, Optional[set[str]]], dict[str, str]]:
+    """``(sedes admisibles, sede blanda preferida)`` por materia, con los
+    mismos modos DURO/BLANDO que el mapa (``sedes_para_mapa``): el
+    inspector cuenta lo mismo que la vista Preferida."""
     from src.services.grupo_materia_service import sedes_para_mapa
 
-    return sedes_para_mapa(session, materias_codes, modos_por_grupo)[0]
+    return sedes_para_mapa(session, materias_codes, modos_por_grupo)
 
 
 def _render_inspector_franja(
@@ -2324,7 +2325,7 @@ def _render_inspector_franja(
         ]
 
         # Sedes admisibles por materia.
-        sedes_admis_por_mat = sedes_admisibles_del_inspector(
+        sedes_admis_por_mat, sede_blanda_pref = sedes_del_inspector(
             _s, materias_codes, modos_por_grupo,
         )
 
@@ -2394,6 +2395,7 @@ def _render_inspector_franja(
         dias_seleccionados=sel_dias,
         slots_seleccionados=sel_slots,
         sedes_admisibles_por_materia=sedes_admis_por_mat,
+        sede_blanda_preferida_por_materia=sede_blanda_pref,
         sede_id_inspeccionada=sel_sede_id,
         materia_lab_map=materia_lab_map,
         aula_sede_id=aula_sede_id_map,

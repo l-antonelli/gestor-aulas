@@ -1912,6 +1912,7 @@ def horarios_que_intersectan_rango(
     aula_sede_id: dict[str, str],
     *,
     incluir_no_demandantes: bool = False,
+    sede_blanda_preferida_por_materia: dict[str, str] | None = None,
 ) -> dict:
     """Para el inspector de franja: devuelve los horarios que
     intersectan alguno de los días/slots seleccionados, marcando si
@@ -1932,6 +1933,9 @@ def horarios_que_intersectan_rango(
         sede_id_inspeccionada: la sede que se está inspeccionando.
         materia_lab_map: aulas-lab compatibles por materia.
         aula_sede_id: mapping aula_id → sede_id.
+        sede_blanda_preferida_por_materia: materias de un grupo BLANDO →
+            primera sede de su lista blanda. Sus teóricas cuentan sólo en
+            esa sede, como la vista Preferida del mapa.
         incluir_no_demandantes: si True, devuelve también horarios que
             intersectan el rango pero NO demandan la sede inspeccionada
             (contexto). Si False, solo los demandantes.
@@ -1974,6 +1978,9 @@ def horarios_que_intersectan_rango(
 
     def _demanda_sede(h: HorarioSlot) -> bool:
         """¿El horario admite la sede inspeccionada (R8 + lab)?"""
+        pref = (sede_blanda_preferida_por_materia or {}).get(h.materia_codigo)
+        if pref is not None and h.tipo_clase != "laboratorio":
+            return sede_id_inspeccionada == pref
         admis = sedes_admisibles_por_materia.get(h.materia_codigo)
         if admis is None:
             return True

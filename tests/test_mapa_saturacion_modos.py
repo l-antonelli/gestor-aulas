@@ -179,16 +179,44 @@ def test_el_mapa_guardado_en_la_corrida_usa_los_modos_de_la_corrida(session, ctx
 # ------------------------------------------------ el inspector de franja
 
 def test_el_inspector_usa_las_mismas_sedes_que_el_mapa(session, ctx):
-    from src.ui.asignacion_resultado_ui import sedes_admisibles_del_inspector
+    from src.ui.asignacion_resultado_ui import sedes_del_inspector
 
     blando = {ctx["gd"].id: "DURO", ctx["gb"].id: "BLANDO"}
-    assert sedes_admisibles_del_inspector(session, ["MD", "MB"], blando) == {
-        "MD": {"S1"}, "MB": None,
-    }
+    admis, pref = sedes_del_inspector(session, ["MD", "MB"], blando)
+    assert admis == {"MD": {"S1"}, "MB": None}
+    assert pref == {"MB": "S2"}
     duro = {ctx["gd"].id: "DURO", ctx["gb"].id: "DURO"}
-    assert sedes_admisibles_del_inspector(session, ["MD", "MB"], duro) == {
-        "MD": {"S1"}, "MB": {"S1"},
-    }
+    admis, pref = sedes_del_inspector(session, ["MD", "MB"], duro)
+    assert admis == {"MD": {"S1"}, "MB": {"S1"}}
+    assert pref == {}
+
+
+def test_el_inspector_cuenta_el_grupo_blando_en_su_sede_preferida():
+    """Con TUIA (BLANDO, prefiere Pellegrini) el inspector de Siberia no lo
+    cuenta: coincide con la vista Preferida del mapa (si no, decía "faltan
+    18 aulas" donde el mapa dice 29/25)."""
+    import datetime as dt
+
+    from src.services.asignacion_aulas_helpers import (
+        HorarioSlot, horarios_que_intersectan_rango,
+    )
+
+    h = HorarioSlot(
+        id="h1", dia="Lunes", hora_inicio=dt.time(8, 0),
+        hora_fin=dt.time(10, 0), materia_codigo="MB", tipo_clase="teorica",
+    )
+
+    def _n(sede):
+        return horarios_que_intersectan_rango(
+            horarios=[h], dias_seleccionados=["Lunes"],
+            slots_seleccionados=["08:00-08:15"],
+            sedes_admisibles_por_materia={"MB": None},
+            sede_id_inspeccionada=sede, materia_lab_map={}, aula_sede_id={},
+            sede_blanda_preferida_por_materia={"MB": "S2"},
+        )["n_demandantes"]
+
+    assert _n("S2") == 1
+    assert _n("S1") == 0
 
 
 # ---------------------------------------- categoría "Peor caso" (la de fábrica)
