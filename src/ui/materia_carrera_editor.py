@@ -90,7 +90,7 @@ class MateriaCarreraEditor:
             edited_df = st.data_editor(
                 df[display_cols],
                 column_config=column_config,
-                use_container_width=True,
+                width="stretch",
                 num_rows="fixed",
                 key=f"{key}_table",
                 hide_index=True,

@@ -1193,7 +1193,7 @@ def _render_heatmap_total_sin_sede(
             text="etiqueta:N",
         )
     )
-    st.altair_chart(heatmap + text, use_container_width=True)
+    st.altair_chart(heatmap + text, width="stretch")
 
 
 def _render_heatmap_por_sede(
@@ -1655,7 +1655,7 @@ def _render_heatmap_por_sede(
                 width="container",
                 height=max(280, len(slots_v) * 22),
             )
-            st.altair_chart(chart, use_container_width=True)
+            st.altair_chart(chart, width="stretch")
 
     if sedes_sin_demanda:
         with st.expander(
@@ -1874,7 +1874,7 @@ def _dialog_editar_horario(
                 st.dataframe(
                     _filas_dest,
                     hide_index=True,
-                    use_container_width=True,
+                    width="stretch",
                 )
 
     if preview is not None:
@@ -1907,7 +1907,7 @@ def _dialog_editar_horario(
                             for d in preview.duplicados_mismo_dia
                         ],
                         hide_index=True,
-                        use_container_width=True,
+                        width="stretch",
                     )
 
             if preview.conflictos_agregados:
@@ -1939,7 +1939,7 @@ def _dialog_editar_horario(
                             ),
                         })
                     st.dataframe(
-                        rows, hide_index=True, use_container_width=True,
+                        rows, hide_index=True, width="stretch",
                     )
 
             if preview.colisiones_aula:
@@ -1970,7 +1970,7 @@ def _dialog_editar_horario(
                     st.dataframe(
                         _rows_col,
                         hide_index=True,
-                        use_container_width=True,
+                        width="stretch",
                     )
                     st.caption(
                         "Después de confirmar el cambio, si tenés dudas "
@@ -2034,7 +2034,7 @@ def _dialog_editar_horario(
             st.button(
                 "Sin cambios",
                 disabled=True,
-                use_container_width=True,
+                width="stretch",
                 key=f"edith_{horario_id}_save_disabled",
             )
         elif not _slot_cambia and _virtual_cambia:
@@ -2042,7 +2042,7 @@ def _dialog_editar_horario(
             if st.button(
                 "✅ Aplicar cambio de virtualidad",
                 type="primary",
-                use_container_width=True,
+                width="stretch",
                 key=f"edith_{horario_id}_save_virtual",
             ):
                 try:
@@ -2061,7 +2061,7 @@ def _dialog_editar_horario(
             st.button(
                 "Confirmar y aplicar",
                 disabled=True,
-                use_container_width=True,
+                width="stretch",
                 key=f"edith_{horario_id}_save_blocked",
             )
         else:
@@ -2075,7 +2075,7 @@ def _dialog_editar_horario(
             if st.button(
                 label,
                 type=btn_type,
-                use_container_width=True,
+                width="stretch",
                 key=f"edith_{horario_id}_save",
             ):
                 try:
@@ -2098,7 +2098,7 @@ def _dialog_editar_horario(
     with col_cancel:
         if st.button(
             "Cancelar",
-            use_container_width=True,
+            width="stretch",
             key=f"edith_{horario_id}_cancel",
         ):
             st.rerun()
@@ -3048,7 +3048,7 @@ def _render_diagnostico_infactibilidad(
                     st.dataframe(
                         _rows_rescate,
                         hide_index=True,
-                        use_container_width=True,
+                        width="stretch",
                     )
                     st.caption(
                         "Los cambios se aplican desde el selector "
@@ -3094,7 +3094,7 @@ def _render_diagnostico_infactibilidad(
                 st.dataframe(
                     _rows_combo,
                     hide_index=True,
-                    use_container_width=True,
+                    width="stretch",
                 )
             else:
                 st.caption(

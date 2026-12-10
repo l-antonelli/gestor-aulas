@@ -137,7 +137,7 @@ class EntityPageTemplate:
             table_data.append(row)
         
         # Display table
-        st.dataframe(table_data, use_container_width=True, hide_index=True)
+        st.dataframe(table_data, width="stretch", hide_index=True)
         st.caption(f"Total: {len(table_data)} {config.model.__name__}")
         
         # Delete section
@@ -482,7 +482,7 @@ class EntityPageTemplate:
                 if st.button(
                     f"➕ Agregar {child_model.__name__}",
                     key=f"add_btn_{child_model.__name__}_{parent_id}",
-                    use_container_width=True,
+                    width="stretch",
                 ):
                     st.session_state[add_key] = True
                 
@@ -546,10 +546,10 @@ class EntityPageTemplate:
             col1, col2 = st.columns(2)
             
             with col1:
-                cancel = st.form_submit_button("Cancelar", use_container_width=True)
+                cancel = st.form_submit_button("Cancelar", width="stretch")
             
             with col2:
-                submit = st.form_submit_button("Crear", type="primary", use_container_width=True)
+                submit = st.form_submit_button("Crear", type="primary", width="stretch")
             
             if cancel:
                 add_key = f"show_add_{child_model.__name__}_{parent_id}"
@@ -654,10 +654,10 @@ class EntityPageTemplate:
             col1, col2 = st.columns(2)
             
             with col1:
-                cancel = st.form_submit_button("Cancelar", use_container_width=True)
+                cancel = st.form_submit_button("Cancelar", width="stretch")
             
             with col2:
-                submit = st.form_submit_button("Guardar", type="primary", use_container_width=True)
+                submit = st.form_submit_button("Guardar", type="primary", width="stretch")
             
             if cancel:
                 st.session_state[edit_key] = False

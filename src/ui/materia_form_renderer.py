@@ -192,7 +192,7 @@ class MateriaFormRenderer:
                 st.session_state[f"{form_key}_carrera_data"],
                 column_config=column_config,
                 num_rows="dynamic",
-                use_container_width=True,
+                width="stretch",
                 key=f"{form_key}_carreras_editor",
                 hide_index=True,
             )

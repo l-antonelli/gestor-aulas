@@ -152,7 +152,7 @@ def _dialog_eliminar_materia(materia_codigo: str) -> None:
                     "📦 Archivar en su lugar",
                     type="primary",
                     key=f"dlg_archive_{materia_codigo}",
-                    use_container_width=True,
+                    width="stretch",
                     help=(
                         "Marca la materia como inactiva "
                         "(active=False). Se conserva el historial y "
@@ -273,7 +273,7 @@ def _dialog_eliminar_materia(materia_codigo: str) -> None:
                 "🗑️ Confirmar eliminación",
                 type="primary",
                 key=f"dlg_confirm_del_{materia_codigo}",
-                use_container_width=True,
+                width="stretch",
             ):
                 try:
                     if materia_service.delete(_sess, materia_codigo):
@@ -287,7 +287,7 @@ def _dialog_eliminar_materia(materia_codigo: str) -> None:
             if st.button(
                 "Cancelar",
                 key=f"dlg_cancel_del_{materia_codigo}",
-                use_container_width=True,
+                width="stretch",
             ):
                 st.rerun()
 

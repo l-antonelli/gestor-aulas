@@ -1772,7 +1772,7 @@ def _render_panel_fuera_sede_preferida(
         st.dataframe(
             rows,
             hide_index=True,
-            use_container_width=True,
+            width="stretch",
         )
         st.caption(
             "Para forzar la sede preferida en la próxima corrida, "
