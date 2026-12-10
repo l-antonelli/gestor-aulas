@@ -318,7 +318,7 @@ class TestChequeoVeLosModosSinEnviarElFormulario:
         assert not at.exception, at.exception
         texto = _veredicto_del_chequeo(at)
         assert "bloqueo(s) detectado(s)" in texto
-        assert "R11" in texto
+        assert "margen intersede" in texto
 
     def test_los_radios_de_modo_no_estan_dentro_del_formulario(self, tmp_path):
         """Dentro de `st.form` el valor no llega a `session_state` hasta enviar:

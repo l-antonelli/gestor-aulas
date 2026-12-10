@@ -17,6 +17,7 @@ import streamlit as st
 from sqlmodel import Session, select
 
 from src.services.asignacion_aulas_helpers import clasificar_ocupacion
+from src.services.tiempo import formatear_hora_local
 from src.database.models import (
     ComisionDB,
     HorarioDB,
@@ -720,12 +721,11 @@ def _render_config_form(
     # ediciones del usuario prevalecen.
     _cargar_defaults_desde_ultima_corrida(session, plan_id, key_ns)
 
+    # Por defecto se reasigna todo el ciclo: arranca en su inicio, no en hoy
+    # (un ciclo ya cursado con "hoy" no reasignaba nada, hallazgo 13).
     default_fecha = date.today()
     if ciclo is not None:
-        # Si hoy < inicio del ciclo, usar el inicio (no tiene sentido un
-        # rango futuro vacío).
-        if default_fecha < ciclo.fecha_inicio:
-            default_fecha = ciclo.fecha_inicio
+        default_fecha = ciclo.fecha_inicio
 
     # Fuera del form: si el toggle "Respetar ediciones manuales" está
     # activo, mostramos la tabla de asignaciones ya marcadas como
@@ -779,32 +779,35 @@ def _render_config_form(
 
                 | Regla | Qué garantiza | Dónde se configuran los datos |
                 |---|---|---|
-                | R1 · Asignación única | Cada horario recibe un aula. | Automática. |
-                | R2 · Tipo compatible | Teórica → aulas teóricas/anfiteatros; laboratorio → labs de la lista de compatibles de la materia. | 🏛️ **Aulas** → tipo del aula y "Materias que usan este laboratorio". |
-                | R3 · Sin doble booking | Dos horarios simultáneos no comparten aula. | 📅 Cronogramas (la simultaneidad se deriva). |
-                | R4 · Horas teoría/lab | La comisión cumple las horas declaradas. | 📚 **Materias** → horas de teoría y de laboratorio. |
-                | R8 · Sedes admisibles | Sólo aulas de sedes habilitadas para la materia. | 📚 **Materias** → 📦 **Grupos de materias** (sedes admisibles de cada grupo). |
-                | R9 · Pins manuales | Se respetan aulas fijadas a mano. | Toggle abajo + edición manual en el panel de horarios. |
-                | R11 · Sedes consecutivas | Horarios contiguos de la misma comisión con gap corto quedan en la misma sede. | Parámetro `Margen mínimo entre sedes` de este panel. |
+                | Asignación única | Cada horario recibe un aula. | Automática. |
+                | Tipo compatible | Teórica → aulas teóricas/anfiteatros; laboratorio → labs de la lista de compatibles de la materia. | 🏛️ **Aulas** → tipo del aula y "Materias que usan este laboratorio". |
+                | Sin doble reserva | Dos horarios simultáneos no comparten aula. | 📅 Cronogramas (la simultaneidad se deriva). |
+                | Horas de teoría y laboratorio | La comisión cumple las horas declaradas. | 📚 **Materias** → horas de teoría y de laboratorio. |
+                | Sedes admisibles | Sólo aulas de sedes habilitadas para la materia. | 📚 **Materias** → 📦 **Grupos de materias** (sedes admisibles de cada grupo). |
+                | Ediciones manuales | Se respetan las aulas fijadas a mano. | Toggle abajo + edición manual en el panel de horarios. |
+                | Sedes consecutivas | Horarios contiguos de la misma comisión con gap corto quedan en la misma sede. | Campo `Margen mínimo entre sedes` de este panel. |
 
                 **🎯 Preferencias blandas** (aparecen en la función objetivo)
 
                 | Preferencia | Prefiere… | Parámetro |
                 |---|---|---|
-                | Ajuste al forecast (over) | Aulas que no rebalsan. | `Peso de sobre-ocupación (λ over)`. |
-                | Ajuste al forecast (under) | Aulas ajustadas al forecast. | `Peso de sub-utilización (λ under)`. |
-                | Sede preferida (R10) | Sede del lab si hay lab; si no, la sede preferida del grupo de la materia. | `Peso de preferencia de sede (λ sede)`. |
+                | Ajuste al pronóstico (sobre-ocupación) | Aulas que no rebalsan. | `Peso de sobre-ocupación`. |
+                | Ajuste al pronóstico (sub-utilización) | Aulas ajustadas al pronóstico. | `Peso de sub-utilización`. |
+                | Sede preferida | Sede del lab si hay lab; si no, la sede preferida del grupo de la materia. | `Peso de preferencia de sede blanda`. |
 
                 **Regla rápida de troubleshooting**
 
-                - "Este horario no encuentra aula" → revisar R2/R8:
-                  faltan labs compatibles o el grupo de la materia no
-                  tiene sedes admisibles con aulas del tipo correcto.
+                - "Este horario no encuentra aula" → revisar el tipo de
+                  aula y las sedes admisibles: faltan labs compatibles
+                  o el grupo de la materia no tiene sedes admisibles
+                  con aulas del tipo correcto.
                 - "Este horario está en otra sede que la que esperaba"
-                  → la preferida se saturó. Ajustar `λ sede` (subir)
-                  o revisar capacidad del catálogo.
+                  → la preferida se saturó. Subir el peso de
+                  preferencia de sede o revisar la capacidad del
+                  catálogo.
                 - "Sobrecupo persistente" → falta aula grande en esa
-                  sede/franja o hay que subir `λ over`.
+                  sede/franja o hay que subir el peso de
+                  sobre-ocupación.
                 """
             )
 
@@ -851,13 +854,13 @@ def _render_config_form(
             c_cap1, c_cap2 = st.columns(2)
             with c_cap1:
                 lambda_over = st.number_input(
-                    "Peso de sobre-ocupación (λ over)",
+                    "Peso de sobre-ocupación",
                     min_value=0.0, step=1.0,
                     help=(
                         "Cuánto se castiga que el aula tenga menos "
                         "capacidad que los inscriptos esperados. "
                         "Cuanto más alto, más prioriza evitar que "
-                        "una comisión no entre. Default: 10."
+                        "una comisión no entre."
                     ),
                     key=f"{key_ns}_lover",
                 )
@@ -872,7 +875,7 @@ def _render_config_form(
                 )
             with c_cap2:
                 lambda_under = st.number_input(
-                    "Peso de sub-utilización (λ under)",
+                    "Peso de sub-utilización",
                     min_value=0.0, step=0.5,
                     help=(
                         "Cuánto se castiga que el aula tenga "
@@ -894,7 +897,7 @@ def _render_config_form(
 
         # -----------------------------------------------------------------
         # Preferencias y restricciones de sede — todo lo relacionado a la
-        # configuración de sedes se agrupa acá: peso de preferencia (λ sede,
+        # configuración de sedes se agrupa acá: peso de preferencia de sede (
         # sólo aplica a grupos BLANDO; el modo por-grupo está fuera del form),
         # margen intersede y misma sede por comisión.
         # -----------------------------------------------------------------
@@ -907,19 +910,18 @@ def _render_config_form(
             )
 
             lambda_sede_pref = st.number_input(
-                "Peso de preferencia de sede blanda (λ sede)",
+                "Peso de preferencia de sede blanda",
                 min_value=0.0, step=1.0,
                 help=(
                     "Aplica **sólo a los grupos configurados en modo "
                     "BLANDO** (arriba): costo por cada horario asignado "
                     "a una sede que no es la preferida del grupo. Con "
-                    "λ alto el asignador respeta la sede preferida a "
-                    "costa de aceptar aulas más chicas o más grandes. "
-                    "Con λ = 0 la preferencia se ignora (el LP elige "
+                    "un peso alto el asignador respeta la sede "
+                    "preferida a costa de aceptar aulas más chicas o "
+                    "más grandes. Con 0 la preferencia se ignora (elige "
                     "la sede admisible que mejor caiga por capacidad). "
-                    "En los grupos DURO no tiene efecto — ahí las "
-                    "sedes fuera del set directamente no son "
-                    "admisibles. Default: 5."
+                    "En los grupos DURO no tiene efecto: ahí las sedes "
+                    "fuera del set directamente no son admisibles."
                 ),
                 key=f"{key_ns}_lsede",
             )
@@ -982,20 +984,20 @@ def _render_config_form(
             )
 
             strict_r5 = st.toggle(
-                "R4 estricta (valida horas de teoría y de laboratorio)",
+                "Validación estricta de horas de teoría y de laboratorio",
                 help=(
-                    "Con **R4 estricta** el LP exige que la suma de "
+                    "Con la validación **estricta** el asignador exige que la suma de "
                     "horarios de teoría iguale las horas de teoría "
                     "declaradas por la materia, **y** que la suma de "
                     "horarios de laboratorio iguale las horas de "
                     "laboratorio. Además, los horarios virtuales "
                     "cuentan hacia estas sumas aunque no ocupen aula.\n\n"
-                    "Con R4 estricta **apagada** (modo legacy) sólo "
+                    "Con la validación **apagada** (modo anterior) sólo "
                     "se valida el balance de laboratorio, y los "
-                    "horarios virtuales quedan excluidos del modelo. "
+                    "horarios virtuales quedan excluidos. "
                     "Los planes con teoría incompleta pasan sin aviso. "
-                    "Sirve para migrar planes pre-Fase 8.1 sin que "
-                    "revienten. **Default: encendido (recomendado).**"
+                    "Sirve para migrar planes viejos sin que "
+                    "revienten. **Recomendado: encendido.**"
                 ),
                 key=f"{key_ns}_strict_r5",
             )
@@ -1072,8 +1074,8 @@ def _render_modos_por_grupo(
     st.caption(
         "**DURO**: filtra por el set duro del grupo (si está vacío, "
         "deja pasar todas). **BLANDO**: no filtra, usa la primera "
-        "sede de la lista blanda como preferida — el peso *λ sede* "
-        "de abajo decide cuánto se respeta esa preferencia."
+        "sede de la lista blanda como preferida: el peso de "
+        "preferencia de sede de abajo decide cuánto se respeta."
     )
     resultado: dict[str, str] = {}
     for g in grupos_ord:
@@ -1122,7 +1124,7 @@ def _render_modos_por_grupo(
                 if alt:
                     st.caption(
                         f"🎯 **BLANDO**: sede preferida → **{preferida}**; "
-                        f"alternativas con costo *λ sede* → "
+                        f"alternativas (con costo) → "
                         + ", ".join(alt)
                     )
                 else:
@@ -1132,8 +1134,8 @@ def _render_modos_por_grupo(
                     )
             else:
                 st.caption(
-                    "🎯 **BLANDO**: lista blanda vacía → no aplica R10 "
-                    "para este grupo (cualquier sede, sin preferencia). "
+                    "🎯 **BLANDO**: lista blanda vacía → este grupo no "
+                    "tiene sede preferida (cualquier sede, sin preferencia). "
                     "Configuralo en **Materias → 📦 Grupos**."
                 )
         st.divider()
@@ -1168,7 +1170,7 @@ def _render_summary(run: LPRunDB) -> None:
         _status_humano += " (tiempo máximo alcanzado: sin prueba de optimalidad)"
     st.markdown(
         f"**{status_emoji} Estado:** {_status_humano}  \n"
-        f"**🕒 Corrida:** {run.run_at.strftime('%Y-%m-%d %H:%M')}"
+        f"**🕒 Corrida:** {formatear_hora_local(run.run_at)}"
     )
 
     # Fase 8.2: bloque veredicto (persistido en details_json).
@@ -1862,8 +1864,8 @@ def render_panel(session: Session, plan_id: str, key_ns: str = "asig") -> None:
             st.caption(
                 "ℹ️ La asignación intenta encontrar un aula a cada "
                 "horario presencial del plan. Los horarios virtuales "
-                "entran al modelo con flag `no_ocupa_aula` — cuentan "
-                "para R4 pero no toman aula. Si la asignación no "
+                "cuentan para las horas de teoría y laboratorio de la "
+                "materia pero no toman aula. Si la asignación no "
                 "resuelve, revisá el chequeo de factibilidad "
                 "estructural abajo."
             )
