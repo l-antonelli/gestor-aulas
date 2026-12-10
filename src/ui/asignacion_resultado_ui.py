@@ -1255,6 +1255,11 @@ def _render_heatmap_por_sede(
                 horizontal=True,
                 key=f"{key_ns}_heatsede_vista",
                 help=(
+                    "**Dura** y **Total sin sede** son condiciones de "
+                    "factibilidad: en cada franja y tipo de aula, los "
+                    "horarios Dura de una sede no pueden superar sus "
+                    "aulas, y el total no puede superar las aulas de "
+                    "todas las sedes.\n"
                     "**Dura**: horarios cuya única sede admisible "
                     "es ésta. Si `dura > oferta` esa sede es "
                     "infactible.\n"
@@ -1262,7 +1267,10 @@ def _render_heatmap_por_sede(
                     "es ésta: en un grupo BLANDO, la primera sede de "
                     "su lista blanda; en los demás, la sede del "
                     "laboratorio de la materia o, si no tiene, la "
-                    "primera sede de su grupo. Es el 'plan feliz'.\n"
+                    "primera sede de su grupo. Es el 'plan feliz', no "
+                    "una condición de factibilidad: las clases de un "
+                    "grupo BLANDO sin lista blanda no suman en ninguna "
+                    "sede (sólo entran en Total sin sede).\n"
                     "**Total sin sede**: cuenta simultáneos "
                     "ignorando sede. Cota global."
                 ),

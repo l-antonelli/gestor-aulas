@@ -1105,7 +1105,7 @@ def compute_heatmap_por_sede(
     aula_sede_id: dict[str, str],
     sede_nombre: dict[str, str],
     *,
-    sede_blanda_preferida_por_materia: dict[str, str] | None = None,
+    sede_blanda_preferida_por_materia: dict[str, str | None] | None = None,
     granularidad_minutos: int = 15,
     hora_inicio: int = 7,
     hora_fin: int = 23,
@@ -1137,8 +1137,10 @@ def compute_heatmap_por_sede(
         sede_blanda_preferida_por_materia: para las materias de un grupo
             en modo BLANDO, la primera sede de la lista blanda. La vista
             Preferida cuenta sus teóricas ahí (y no en la sede del lab ni
-            en la primera admisible). Las materias que no figuran siguen
-            la regla de ``sede_preferida_para_horario``.
+            en la primera admisible). Con valor ``None`` (grupo BLANDO sin
+            lista blanda) sus teóricas no suman en ninguna sede de la
+            vista Preferida. Las materias que no figuran siguen la regla
+            de ``sede_preferida_para_horario``.
         granularidad_minutos, hora_inicio, hora_fin: idem otros heatmaps.
 
     Returns:
@@ -1276,9 +1278,12 @@ def compute_heatmap_por_sede(
         )
         for mc in materias_unicas
     }
+    sin_preferida: set[str] = set()
     for mc, sede_blanda in (sede_blanda_preferida_por_materia or {}).items():
         if mc in sede_pref_por_materia:
             sede_pref_por_materia[mc] = sede_blanda
+            if sede_blanda is None:
+                sin_preferida.add(mc)
 
     # Para cada celda × sede, agrupar horarios por categoría, con 3
     # contadores paralelos (Fase 3.5):
@@ -1338,7 +1343,11 @@ def compute_heatmap_por_sede(
                 # Vista PREFERIDA: sólo la sede preferida (si existe) o
                 # fallback a todas las admisibles cuando no hay
                 # preferida (materia común sin default).
-                if sede_pref is not None:
+                if h.materia_codigo in sin_preferida:
+                    # BLANDO sin lista blanda: sin sede preferida, no suma
+                    # en ninguna (sigue en "Total sin sede").
+                    sedes_pref = set()
+                elif sede_pref is not None:
                     sedes_pref = (
                         {sede_pref} if sede_pref in sedes_con_aulas else set()
                     )
@@ -1912,7 +1921,7 @@ def horarios_que_intersectan_rango(
     aula_sede_id: dict[str, str],
     *,
     incluir_no_demandantes: bool = False,
-    sede_blanda_preferida_por_materia: dict[str, str] | None = None,
+    sede_blanda_preferida_por_materia: dict[str, str | None] | None = None,
 ) -> dict:
     """Para el inspector de franja: devuelve los horarios que
     intersectan alguno de los días/slots seleccionados, marcando si
@@ -1934,8 +1943,9 @@ def horarios_que_intersectan_rango(
         materia_lab_map: aulas-lab compatibles por materia.
         aula_sede_id: mapping aula_id → sede_id.
         sede_blanda_preferida_por_materia: materias de un grupo BLANDO →
-            primera sede de su lista blanda. Sus teóricas cuentan sólo en
-            esa sede, como la vista Preferida del mapa.
+            primera sede de su lista blanda (``None`` si la lista está
+            vacía). Sus teóricas cuentan sólo en esa sede (o en ninguna),
+            como la vista Preferida del mapa.
         incluir_no_demandantes: si True, devuelve también horarios que
             intersectan el rango pero NO demandan la sede inspeccionada
             (contexto). Si False, solo los demandantes.
@@ -1978,9 +1988,10 @@ def horarios_que_intersectan_rango(
 
     def _demanda_sede(h: HorarioSlot) -> bool:
         """¿El horario admite la sede inspeccionada (R8 + lab)?"""
-        pref = (sede_blanda_preferida_por_materia or {}).get(h.materia_codigo)
-        if pref is not None and h.tipo_clase != "laboratorio":
-            return sede_id_inspeccionada == pref
+        blandas = sede_blanda_preferida_por_materia or {}
+        if h.materia_codigo in blandas and h.tipo_clase != "laboratorio":
+            # None = BLANDO sin lista blanda: no cuenta en ninguna sede.
+            return sede_id_inspeccionada == blandas[h.materia_codigo]
         admis = sedes_admisibles_por_materia.get(h.materia_codigo)
         if admis is None:
             return True

@@ -623,7 +623,7 @@ def sedes_para_mapa(
     session: Session,
     materias_codigos: list[str],
     modos_por_grupo: Optional[dict[str, str]] = None,
-) -> tuple[dict[str, Optional[set[str]]], dict[str, str]]:
+) -> tuple[dict[str, Optional[set[str]]], dict[str, Optional[str]]]:
     """Lo que el mapa de saturación necesita de los grupos, con los modos
     DURO/BLANDO que valen para la corrida (o los del formulario).
 
@@ -632,9 +632,11 @@ def sedes_para_mapa(
     - ``admisibles``: por materia, el set de sedes admisibles
       (``sedes_admisibles_set_por_materia``): el set duro en modo DURO,
       ``None`` (cualquier sede) en BLANDO o sin grupo.
-    - ``blanda_preferida``: sólo para las materias de un grupo en BLANDO
-      con lista blanda no vacía, la primera sede de esa lista: es la que
-      la vista Preferida cuenta como "donde debería dictarse".
+    - ``blanda_preferida``: sólo para las materias de un grupo en BLANDO,
+      la primera sede de su lista blanda: es la que la vista Preferida
+      cuenta como "donde debería dictarse". Con la lista vacía el valor es
+      ``None``: el grupo no tiene sede preferida y sus clases no suman en
+      ninguna sede de la vista Preferida (D-099).
 
     Si ``modos_por_grupo`` es ``None`` se usan los modos guardados en
     cada grupo.
@@ -642,7 +644,7 @@ def sedes_para_mapa(
     if modos_por_grupo is None:
         modos_por_grupo = modos_de_los_grupos(session)
     admisibles: dict[str, Optional[set[str]]] = {}
-    blanda_preferida: dict[str, str] = {}
+    blanda_preferida: dict[str, Optional[str]] = {}
     for mc in materias_codigos:
         admisibles[mc] = sedes_admisibles_set_por_materia(
             session, mc, modos_por_grupo,
@@ -653,8 +655,7 @@ def sedes_para_mapa(
         blandas, _modo = resolver_config_sedes_por_materia(
             session, mc, "BLANDO",
         )
-        if blandas:
-            blanda_preferida[mc] = blandas[0]
+        blanda_preferida[mc] = blandas[0] if blandas else None
     return admisibles, blanda_preferida
 
 

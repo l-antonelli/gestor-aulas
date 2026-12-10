@@ -188,6 +188,10 @@ def test_la_ayuda_de_la_vista_describe_la_sede_preferida_actual(tmp_path):
     ayuda = at.radio(key="asig_res_heatsede_vista").help
     assert "lab-first" not in ayuda
     assert "lista blanda" in ayuda
+    # D-099: Dura y Total son condiciones de factibilidad; Preferida es el
+    # "plan feliz" y no cuenta las clases sin sede preferida.
+    assert "no suman" in ayuda
+    assert "condición" in ayuda
 
 
 def test_con_el_mapa_en_vivo_vacio_avisa_y_no_usa_el_de_la_corrida(tmp_path):
