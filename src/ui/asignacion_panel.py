@@ -734,9 +734,6 @@ def _render_config_form(
     if _respetar_state:
         _render_tabla_manuales(session, plan_id, key_ns)
 
-    # Panel de chequeo de factibilidad estructural (Fase 7).
-    _render_check_factibilidad(session, plan_id, key_ns)
-
     # Modo por grupo FUERA del formulario: dentro de un `st.form` el valor de
     # un radio no llega a `session_state` hasta enviar, y el chequeo de arriba
     # no veía el modo que se estaba eligiendo en pantalla (H1, D-067). Fuera,
@@ -748,7 +745,7 @@ def _render_config_form(
             "Cada grupo declara AMBAS configuraciones de sede (set DURO y "
             "lista BLANDA) en **Materias → 📦 Grupos**, junto con el modo "
             "con el que se asigna. Acá se puede cambiar el modo **para esta "
-            "corrida**; el chequeo de factibilidad de arriba usa lo que se "
+            "corrida**; el chequeo de factibilidad (más abajo) usa lo que se "
             "ve acá."
         )
         modos_por_grupo = _render_modos_por_grupo(session, key_ns)
@@ -1776,6 +1773,38 @@ def _render_banner_desactualizados(
 # Public API
 # =============================================================================
 
+@st.fragment
+def _fragmento_mapa(plan_id: str, key_ns: str) -> None:
+    """Mapa de saturación como fragmento: un clic en sus controles vuelve a
+    ejecutar sólo esto y no toda la página de Cursada (7 a 10 s por clic en
+    la base de la demo, revisión del asignador, hallazgo 2).
+
+    Abre su propia sesión (la del panel se cierra al terminar la corrida
+    completa del script) y lee los modos DURO/BLANDO de los radios del
+    formulario, que viven en ``session_state``.
+    """
+    import json
+
+    from src.database.connection import get_session
+    from src.ui.asignacion_resultado_ui import render_mapa
+
+    with next(get_session()) as sesion:
+        latest = get_latest_run(sesion, plan_id)
+        respaldo = None
+        if latest is not None:
+            respaldo = json.loads(
+                latest.details_json or "{}"
+            ).get("heatmap_por_sede")
+        render_mapa(
+            sesion, plan_id, key_ns=f"{key_ns}_res",
+            modos_por_grupo=_modos_efectivos(
+                sesion, key_ns, st.session_state,
+            ),
+            con_ocupacion=latest is not None,
+            heatmap_respaldo=respaldo,
+        )
+
+
 def render_panel(session: Session, plan_id: str, key_ns: str = "asig") -> None:
     """Punto de entrada del tab 'Aulas' en la página de Planes."""
     ok, problemas = _precheck(session, plan_id)
@@ -1836,10 +1865,18 @@ def render_panel(session: Session, plan_id: str, key_ns: str = "asig") -> None:
                 "entran al modelo con flag `no_ocupa_aula` — cuentan "
                 "para R4 pero no toman aula. Si la asignación no "
                 "resuelve, revisá el chequeo de factibilidad "
-                "estructural arriba."
+                "estructural abajo."
             )
 
             cfg = _render_config_form(session, plan_id, key_ns)
+
+        # El semáforo es lo que anticipa lo estructural antes de resolver:
+        # vive en su propio expander, visible haya o no una corrida.
+        with st.expander(
+            "🚦 Chequeo de factibilidad",
+            expanded=latest is None,
+        ):
+            _render_check_factibilidad(session, plan_id, key_ns)
 
     if cfg is not None:
         with st.spinner("Asignando aulas…"):
@@ -1886,20 +1923,16 @@ def render_panel(session: Session, plan_id: str, key_ns: str = "asig") -> None:
             "fuentes de infactibilidad antes de correr el LP."
         )
         _render_estado_metricas(metricas)
+        st.markdown("---")
+        _fragmento_mapa(plan_id, key_ns)
         if latest is not None:
-            st.markdown("---")
             from src.ui.asignacion_resultado_ui import render_resultado
-            render_resultado(
-                session, latest, key_ns=f"{key_ns}_res",
-                modos_por_grupo=_modos_efectivos(
-                    session, key_ns, st.session_state,
-                ),
-            )
+            render_resultado(session, latest, key_ns=f"{key_ns}_res")
         else:
             st.info(
                 "Todavía no se ejecutó ninguna asignación para este "
                 "plan. Corré la asignación arriba para ver el detalle "
-                "del mapa de saturación y la tabla por horario."
+                "por horario."
             )
 
     # ======================================================

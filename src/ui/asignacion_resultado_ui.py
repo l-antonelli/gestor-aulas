@@ -3142,62 +3142,56 @@ def _render_diagnostico_infactibilidad(
                     )
 
 
-def render_resultado(
-    session: Session, run: LPRunDB, key_ns: str = "asig_res",
+def render_mapa(
+    session: Session,
+    plan_id: str,
+    key_ns: str = "asig_res",
     modos_por_grupo: Optional[dict[str, str]] = None,
+    con_ocupacion: bool = True,
+    heatmap_respaldo: Optional[dict] = None,
 ) -> None:
-    """Renderiza el detalle de un ``LPRunDB``.
+    """Mapa térmico por sede de un plan, con o sin corrida.
 
-    Si ``run.status != 'optimal'``, muestra el diagnóstico de
-    infactibilidad. Si es óptimo, muestra la tabla por horario coloreada
-    y las candidatas a partir comisión.
+    El mapa de saturación se recalcula en vivo desde los horarios y las
+    aulas, así que no necesita una corrida: sirve para anticipar si el plan
+    entra **antes** de correr el asignador. El modo Ocupación mira las
+    asignaciones vigentes y sólo tiene sentido con una corrida
+    (``con_ocupacion``).
+
+    ``modos_por_grupo``: modos DURO/BLANDO del formulario (ver
+    ``_recompute_heatmap_por_sede_live``). ``heatmap_respaldo``: mapa
+    guardado en la última corrida, si el cálculo en vivo no da nada.
     """
-    details = json.loads(run.details_json or "{}")
-
-    # Recomputo del heatmap en vivo (respeta cambios post-LP como
-    # marcar un horario virtual desde el inspector).
     heatmap_sede = _recompute_heatmap_por_sede_live(
-        session, run.plan_cursada_id, modos_por_grupo,
+        session, plan_id, modos_por_grupo,
     )
     if heatmap_sede is None:
-        heatmap_sede = details.get("heatmap_por_sede")
-
-    # Diagnóstico: sólo tiene sentido cuando la corrida no fue óptima.
-    # En runs `optimal` el asignador encontró solución respetando
-    # todas las restricciones, así que cualquier "advertencia
-    # estructural" del snapshot es ruido stale. Sólo lo cargamos si
-    # `run.status != "optimal"`.
-    diag = None
-    iis = None
-    if run.status != "optimal":
-        diag = details.get("infeasibility_diagnosis")
-        iis = details.get("iis")
-        _virtuales_ahora = _get_horarios_virtuales_ahora(
-            session, run.plan_cursada_id,
+        heatmap_sede = heatmap_respaldo
+    if not heatmap_sede:
+        st.info(
+            "El plan no tiene horarios presenciales cargados: no hay "
+            "nada para mostrar en el mapa."
         )
-        diag = _filtrar_diag_virtuales(diag, _virtuales_ahora)
+        return
 
-    # ======================================================
-    # Este renderer se invoca dentro del expander "Gestión de
-    # asignaciones", que ya es nivel 1. Por eso las sub-secciones NO
-    # usan `st.expander` (llegaría a 3 niveles: Gestión → sub-sección
-    # → expander por sede, que Streamlit no soporta). En su lugar
-    # usamos títulos con `st.markdown` y toggles.
-    # ======================================================
-    if heatmap_sede:
-        with st.container(border=True):
-            st.markdown("#### 🔥 Mapa térmico por sede")
+    # Este renderer se invoca dentro de un expander de nivel 1, por eso las
+    # sub-secciones NO usan `st.expander` (Streamlit no soporta 3 niveles):
+    # títulos con `st.markdown` y toggles.
+    with st.container(border=True):
+        st.markdown("#### 🔥 Mapa térmico por sede")
 
-            # Selector de modo: Saturación vs Ocupación. Ambos usan la
-            # misma estructura de heatmap, pero cambian de fuente y
-            # significado. Ver `_compute_heatmap_ocupacion_live`.
-            _modo_key = f"{key_ns}_heatmap_modo"
-            _modo_lbl = {
-                "saturacion": (
-                    "🎯 Saturación (demanda proyectada por reglas)"
-                ),
-                "ocupacion": "📊 Ocupación (estado actual del plan)",
-            }
+        # Selector de modo: Saturación vs Ocupación. Ambos usan la
+        # misma estructura de heatmap, pero cambian de fuente y
+        # significado. Ver `_compute_heatmap_ocupacion_live`.
+        _modo_key = f"{key_ns}_heatmap_modo"
+        _modo_lbl = {
+            "saturacion": (
+                "🎯 Saturación (demanda proyectada por reglas)"
+            ),
+            "ocupacion": "📊 Ocupación (estado actual del plan)",
+        }
+        modo = "saturacion"
+        if con_ocupacion:
             modo = st.radio(
                 "Modo",
                 options=["saturacion", "ocupacion"],
@@ -3215,67 +3209,95 @@ def render_resultado(
                 ),
             )
 
-            if modo == "saturacion":
+        if modo == "saturacion":
+            _render_heatmap_por_sede(
+                heatmap_sede, key_ns=key_ns, modo="saturacion",
+            )
+
+            # Toggle sólo válido en modo saturación (dice "faltan N
+            # aulas del catálogo" y depende de demanda).
+            _ver_detalle_key = f"{key_ns}_ver_detalle_toggle"
+            if _ver_detalle_key not in st.session_state:
+                st.session_state[_ver_detalle_key] = False
+            mostrar_detalle = st.toggle(
+                "🔍 Ver detalle de una franja",
+                key=_ver_detalle_key,
+                help=(
+                    "Cronograma coloreado por carrera y "
+                    "controles para editar día/hora de los "
+                    "horarios en el rango seleccionado."
+                ),
+            )
+            if mostrar_detalle:
+                with st.container(border=True):
+                    _render_inspector_franja(
+                        heatmap_sede,
+                        plan_id=plan_id,
+                        key_ns=key_ns,
+                    )
+        else:
+            heatmap_ocup = _compute_heatmap_ocupacion_live(
+                session, plan_id,
+            )
+            if heatmap_ocup is None:
+                st.caption(
+                    "El plan no tiene horarios cargados; nada "
+                    "para mostrar."
+                )
+            else:
                 _render_heatmap_por_sede(
-                    heatmap_sede, key_ns=key_ns, modo="saturacion",
+                    heatmap_ocup, key_ns=key_ns, modo="ocupacion",
                 )
 
-                # Toggle sólo válido en modo saturación (dice "faltan N
-                # aulas del catálogo" y depende de demanda).
-                _ver_detalle_key = f"{key_ns}_ver_detalle_toggle"
-                if _ver_detalle_key not in st.session_state:
-                    st.session_state[_ver_detalle_key] = False
-                mostrar_detalle = st.toggle(
-                    "🔍 Ver detalle de una franja",
-                    key=_ver_detalle_key,
+                # Toggle análogo al de saturación, pero para
+                # mostrar aulas efectivamente libres en una
+                # franja según el estado actual de la DB.
+                _libres_key = f"{key_ns}_ver_aulas_libres_toggle"
+                if _libres_key not in st.session_state:
+                    st.session_state[_libres_key] = False
+                mostrar_libres = st.toggle(
+                    "🏛 Ver aulas libres en una franja",
+                    key=_libres_key,
                     help=(
-                        "Cronograma coloreado por carrera y "
-                        "controles para editar día/hora de los "
-                        "horarios en el rango seleccionado."
+                        "Lista qué aulas de la sede no tienen "
+                        "ningún horario asignado durante el "
+                        "rango que elijas. Útil para reasignar "
+                        "manualmente."
                     ),
                 )
-                if mostrar_detalle:
+                if mostrar_libres:
                     with st.container(border=True):
-                        _render_inspector_franja(
-                            heatmap_sede,
-                            plan_id=run.plan_cursada_id,
-                            key_ns=key_ns,
+                        _render_aulas_libres_por_franja(
+                            heatmap_ocup, key_ns=key_ns,
                         )
-            else:
-                heatmap_ocup = _compute_heatmap_ocupacion_live(
-                    session, run.plan_cursada_id,
-                )
-                if heatmap_ocup is None:
-                    st.caption(
-                        "El plan no tiene horarios cargados; nada "
-                        "para mostrar."
-                    )
-                else:
-                    _render_heatmap_por_sede(
-                        heatmap_ocup, key_ns=key_ns, modo="ocupacion",
-                    )
 
-                    # Toggle análogo al de saturación, pero para
-                    # mostrar aulas efectivamente libres en una
-                    # franja según el estado actual de la DB.
-                    _libres_key = f"{key_ns}_ver_aulas_libres_toggle"
-                    if _libres_key not in st.session_state:
-                        st.session_state[_libres_key] = False
-                    mostrar_libres = st.toggle(
-                        "🏛 Ver aulas libres en una franja",
-                        key=_libres_key,
-                        help=(
-                            "Lista qué aulas de la sede no tienen "
-                            "ningún horario asignado durante el "
-                            "rango que elijas. Útil para reasignar "
-                            "manualmente."
-                        ),
-                    )
-                    if mostrar_libres:
-                        with st.container(border=True):
-                            _render_aulas_libres_por_franja(
-                                heatmap_ocup, key_ns=key_ns,
-                            )
+
+def render_resultado(
+    session: Session, run: LPRunDB, key_ns: str = "asig_res",
+) -> None:
+    """Renderiza el detalle de un ``LPRunDB``.
+
+    Si ``run.status != 'optimal'``, muestra el diagnóstico de
+    infactibilidad. Si es óptimo, muestra la tabla por horario coloreada
+    y las candidatas a partir comisión. El mapa térmico se dibuja aparte
+    (``render_mapa``): no depende de la corrida.
+    """
+    details = json.loads(run.details_json or "{}")
+
+    # Diagnóstico: sólo tiene sentido cuando la corrida no fue óptima.
+    # En runs `optimal` el asignador encontró solución respetando
+    # todas las restricciones, así que cualquier "advertencia
+    # estructural" del snapshot es ruido stale. Sólo lo cargamos si
+    # `run.status != "optimal"`.
+    diag = None
+    iis = None
+    if run.status != "optimal":
+        diag = details.get("infeasibility_diagnosis")
+        iis = details.get("iis")
+        _virtuales_ahora = _get_horarios_virtuales_ahora(
+            session, run.plan_cursada_id,
+        )
+        diag = _filtrar_diag_virtuales(diag, _virtuales_ahora)
 
     if run.status != "optimal":
         with st.expander("🔍 Diagnóstico", expanded=True):

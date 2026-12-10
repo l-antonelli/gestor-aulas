@@ -65,13 +65,15 @@ def _script_form(db_path: str, con_corrida: bool) -> None:
     import streamlit as st
     from sqlmodel import Session, create_engine
 
-    from src.ui.asignacion_panel import _render_config_form
+    from src.ui.asignacion_panel import _render_check_factibilidad, _render_config_form
     from tests.test_asignacion_panel_modos import _preparar_base
 
     _preparar_base(db_path, con_corrida)
     engine = create_engine(f"sqlite:///{db_path}")
     with Session(engine) as s:
         st.session_state["config"] = _render_config_form(s, "p1", "asig")
+        # El chequeo vive en su propio expander, después del formulario (hallazgo 9).
+        _render_check_factibilidad(s, "p1", "asig")
 
 
 def _abrir(tmp_path, con_corrida: bool) -> AppTest:
@@ -273,13 +275,14 @@ def _script_r11(db_path: str) -> None:
     import streamlit as st
     from sqlmodel import Session, create_engine
 
-    from src.ui.asignacion_panel import _render_config_form
+    from src.ui.asignacion_panel import _render_check_factibilidad, _render_config_form
     from tests.test_asignacion_panel_modos import _preparar_r11
 
     _preparar_r11(db_path)
     engine = create_engine(f"sqlite:///{db_path}")
     with Session(engine) as s:
         st.session_state["config"] = _render_config_form(s, "plan-1", "asig")
+        _render_check_factibilidad(s, "plan-1", "asig")
 
 
 def _veredicto_del_chequeo(at: AppTest) -> str:
