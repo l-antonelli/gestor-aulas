@@ -3036,13 +3036,10 @@ def _render_diagnostico_infactibilidad(
                         "aleje de la preferida)."
                     )
         else:
-            st.warning(
-                "**No se pudo identificar una sola causa.** Ninguna "
-                "de las reglas probadas, al ignorarse por separado, "
-                "permite resolver el modelo. Eso significa que la "
-                "infactibilidad **combina varias condiciones a la "
-                "vez**."
+            from src.services.asignacion_aulas_helpers import (
+                texto_sin_causa_iis,
             )
+            st.warning(texto_sin_causa_iis(iis.get("no_probados") or []))
             # Análisis combinado: si el IIS probó pares de relajaciones
             # y encontró combinaciones que rescatan el modelo, listar
             # las opciones accionables. Cada fila muestra un par de
@@ -3096,31 +3093,14 @@ def _render_diagnostico_infactibilidad(
             _det = _detalles_map.get(ri)
             if not _det:
                 continue
-            _feas = _det.get("feasible_relajado", False)
-            _falso_pos = _det.get("es_falso_positivo", False)
-            _lbl_corta = descripciones_cortas.get(ri, ri)
+            from src.services.asignacion_aulas_helpers import (
+                encabezado_regla_iis,
+            )
+            _hdr, _abierto = encabezado_regla_iis(
+                ri, _det, principal, descripciones_cortas.get(ri, ri),
+            )
 
-            if _feas and not _falso_pos:
-                # Culpable real
-                _icon = "❌" if ri == principal else "⚠️"
-                _hdr = (
-                    f"{_icon} **{_lbl_corta}** "
-                    + ("(causa principal)" if ri == principal
-                       else "(también podría aportar)")
-                )
-            elif _feas and _falso_pos:
-                # Falso positivo
-                _hdr = (
-                    f"➖ {_lbl_corta} *(probablemente no es la "
-                    "causa real)*"
-                )
-            else:
-                # No arregló al relajarse
-                _hdr = (
-                    f"✅ {_lbl_corta} *(no es problema por sí sola)*"
-                )
-
-            with st.expander(_hdr, expanded=(_feas and not _falso_pos)):
+            with st.expander(_hdr, expanded=_abierto):
                 st.markdown(_det.get("explicacion", ""))
 
                 _materias_problema = _det.get("materias_problema") or []

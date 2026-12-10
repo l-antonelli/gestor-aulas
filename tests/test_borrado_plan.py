@@ -42,7 +42,8 @@ def session_fixture():
 
 def _armar_plan(session, plan_id: str, *, n_corridas: int = 1):
     """Plan con 2 comisiones, 3 horarios, 1 clase y todos sus dependientes."""
-    session.add(MateriaDB(codigo="MAT101", nombre="Cálculo I"))
+    if session.get(MateriaDB, "MAT101") is None:
+        session.add(MateriaDB(codigo="MAT101", nombre="Cálculo I"))
     if session.get(CicloDB, "2026-1C") is None:
         session.add(CicloDB(
             id="2026-1C", anio=2026, numero=1,
@@ -122,24 +123,15 @@ class TestBorradoSinHuerfanos:
         assert session.exec(text("PRAGMA foreign_key_check")).all() == []
 
     def test_no_toca_otro_plan(self, session):
+        """El otro plan conserva TODO lo suyo: comisiones, horarios, clases,
+        corridas, conflictos ignorados, validaciones y forecast."""
         _armar_plan(session, "p1")
-        _armar_plan_2 = "p2"
-        session.add(PlanificacionCursadaDB(
-            id=_armar_plan_2, nombre="Plan p2", ciclo_id="2026-1C",
-        ))
-        session.flush()
-        session.add(LPRunDB(
-            id="p2-run", plan_cursada_id="p2", status="optimal",
-            fecha_desde=date(2026, 3, 2),
-        ))
-        session.add(IgnoredConflictDB(
-            plan_cursada_id="p2", materia_a="A12", materia_b="A13",
-        ))
-        session.commit()
+        _armar_plan(session, "p2", n_corridas=2)
+        antes = _filas_con_plan(session, "p2")
         delete_plan_cascade(session, "p1")
-        otro = _filas_con_plan(session, "p2")
-        assert otro["planes"] == 1 and otro["corridas"] == 1
-        assert otro["ignorados"] == 1
+        assert _filas_con_plan(session, "p2") == antes
+        assert antes["comisiones"] == 2 and antes["clases"] == 1 and antes["corridas"] == 2
+        assert contar_dependientes_plan(session, "p2")["horarios"] == 3
 
     def test_plan_inexistente_devuelve_false(self, session):
         assert delete_plan_cascade(session, "no-existe") is False

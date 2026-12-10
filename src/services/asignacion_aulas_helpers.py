@@ -2214,3 +2214,56 @@ def clasificar_ocupacion(
     if insc < cap * (1 - tol_under):
         return "sub"
     return "ok"
+
+
+# =============================================================================
+# Textos del diagnóstico IIS (hallazgo 2 de la revisión Opus, D-095)
+# =============================================================================
+
+def encabezado_regla_iis(
+    ri: str, det: dict, principal: Optional[str], descripcion: str,
+) -> tuple[str, bool]:
+    """Título del expander de una regla del diagnóstico y si va abierto.
+
+    Una regla que no se alcanzó a probar (por tiempo o porque falló el
+    solver) no se presenta como descartada: no se sabe si es la causa.
+    """
+    if det.get("no_probado_por_tiempo"):
+        return f"⏱️ {descripcion} *(no probado por tiempo)*", False
+    if det.get("no_probado_por_error"):
+        return (
+            f"⚠️ {descripcion} *(no se pudo probar: falló el solver)*", False,
+        )
+    feas = det.get("feasible_relajado", False)
+    falso_pos = det.get("es_falso_positivo", False)
+    if feas and not falso_pos:
+        icono = "❌" if ri == principal else "⚠️"
+        sufijo = (
+            "(causa principal)" if ri == principal
+            else "(también podría aportar)"
+        )
+        return f"{icono} **{descripcion}** {sufijo}", True
+    if feas and falso_pos:
+        return f"➖ {descripcion} *(probablemente no es la causa real)*", False
+    return f"✅ {descripcion} *(no es problema por sí sola)*", False
+
+
+def texto_sin_causa_iis(no_probados: list[str]) -> str:
+    """Texto cuando ninguna regla probada explica la infactibilidad.
+
+    "Combina varias condiciones" sólo se afirma si todas las pruebas se
+    hicieron; con pruebas sin hacer por tiempo no se puede saber.
+    """
+    if no_probados:
+        return (
+            "**No se pudo identificar la causa.** Quedaron pruebas sin "
+            "hacer por tiempo (" + ", ".join(no_probados) + "): el "
+            "diagnóstico se corta para no demorar minutos, así que no se "
+            "puede afirmar que la infactibilidad combine varias condiciones."
+        )
+    return (
+        "**No se pudo identificar una sola causa.** Ninguna de las reglas "
+        "probadas, al ignorarse por separado, permite resolver el modelo. "
+        "Eso significa que la infactibilidad **combina varias condiciones "
+        "a la vez**."
+    )
