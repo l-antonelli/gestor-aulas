@@ -99,9 +99,13 @@ def _armar_origen(path: Path) -> None:
             MateriaDB(codigo="M4", nombre="Trabajo final", horas_semanales=2,
                       horas_teoria=2, horas_laboratorio=0, virtual=True),
         ])
-        for cid, anio, num in (("2026-1C", 2026, 1), ("2026-2C", 2026, 2),
-                               ("2026-1C-demo-saturacion", 2026, 1)):
-            s.add(CicloDB(id=cid, anio=anio, numero=num,
+        for cid, anio, num, desc in (
+            ("2026-1C", 2026, 1, "Primer Cuatri Actual"),
+            ("2026-2C", 2026, 2, "Segundo Cuatri Actual"),
+            ("2027-1C", 2027, 1, "Primer Cuatri 2027"),
+            ("2026-1C-demo-saturacion", 2026, 1, "Clon"),
+        ):
+            s.add(CicloDB(id=cid, anio=anio, numero=num, descripcion=desc,
                           fecha_inicio=date(2026, 3, 9),
                           fecha_fin=date(2026, 7, 3)))
         for mat in ("M1", "M2", "M3"):
@@ -300,6 +304,16 @@ class TestReglas:
         assert _uno(destino,
                     "select virtual from materias where codigo='M3'") == 1
 
+    def test_los_ciclos_2026_tienen_descripcion_de_demo(self, sin_corrida):
+        # D-093: ya no dicen "Cuatri Actual" (se desactualiza solo).
+        desc = dict(_filas(sin_corrida, "select id, descripcion from ciclos"))
+        assert desc["2026-1C"] == "Primer cuatrimestre 2026"
+        assert desc["2026-2C"] == "Segundo cuatrimestre 2026"
+
+    def test_no_toca_la_descripcion_de_los_otros_ciclos(self, sin_corrida):
+        desc = dict(_filas(sin_corrida, "select id, descripcion from ciclos"))
+        assert desc["2027-1C"] == "Primer Cuatri 2027"
+
     def test_los_dictados_heredan_la_virtualidad(self, sin_corrida):
         assert _uno(sin_corrida,
                     "select count(*) from dictados "
@@ -483,6 +497,13 @@ class TestBasesVersionadas:
     No exigen estar en la versión actual de la app: al subir de versión la app
     las migra al abrirlas (con respaldo previo); lo que importa es que sigan
     limpias y que nunca estén en una versión más nueva que la app."""
+
+    def test_los_ciclos_2026_de_las_bases_versionadas(self):
+        for ruta in (REPO / "data" / "database.db",
+                     REPO / "data" / "ejemplos" / "database_con_corrida.db"):
+            desc = dict(_filas(ruta, "select id, descripcion from ciclos"))
+            assert desc["2026-1C"] == "Primer cuatrimestre 2026", ruta.name
+            assert desc["2026-2C"] == "Segundo cuatrimestre 2026", ruta.name
 
     def test_trabajo_final_g30_es_virtual_y_las_demas_obligatorias_no(self):
         for ruta in (REPO / "data" / "database.db",
