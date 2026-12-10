@@ -357,7 +357,6 @@ def test_materia_que_recursado_no_dicta_ofrece_crear_como_excepcion(base_tempora
 
 # --- carreras plegadas -----------------------------------------------------
 
-def test_las_carreras_arrancan_plegadas(base_temporal):
-    at = _abrir()
-    carrera = next(e for e in at.expander if e.label.startswith("🎓 K"))
-    assert carrera.proto.expanded is False
+def test_las_carreras_arrancan_sin_dibujar(base_temporal):
+    at = _abrir(todas=False)
+    assert not any(e.label.startswith("🎓 K") for e in at.expander)

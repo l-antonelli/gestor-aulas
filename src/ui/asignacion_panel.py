@@ -16,6 +16,7 @@ from datetime import date
 import streamlit as st
 from sqlmodel import Session, select
 
+from src.services.asignacion_aulas_helpers import clasificar_ocupacion
 from src.database.models import (
     ComisionDB,
     HorarioDB,
@@ -25,6 +26,7 @@ from src.database.models import (
 from src.services.asignacion_aulas_service import (
     LPConfig,
     get_latest_run,
+    ocupacion_de_la_corrida,
     run_lp,
 )
 
@@ -1289,6 +1291,7 @@ def _render_veredicto(run: LPRunDB) -> None:
                 for k, v in sorted(rest.items()):
                     st.markdown(f"- **{k}**: `{v}`")
 
+    _n_sobre_corrida, _n_sub_corrida = ocupacion_de_la_corrida(run)
     c1, c2, c3, c4, c5 = st.columns(5)
     c1.metric(
         "Horarios totales", run.n_horarios_total,
@@ -1317,18 +1320,23 @@ def _render_veredicto(run: LPRunDB) -> None:
         ),
     )
     c4.metric(
-        "Sobre-ocupados", run.n_clases_sobreocupadas,
+        "Sobre-ocupados (de la última corrida)", _n_sobre_corrida,
         help=(
             "Horarios en aulas más chicas que los inscriptos esperados "
-            "(cap. < esperados, superando la tolerancia configurada). "
-            "Idealmente cero."
+            "(esperados > capacidad), contados al terminar la última "
+            "corrida. Es la misma definición que 'Calidad del "
+            "resultado', que cuenta el estado actual del plan (puede "
+            "cambiar si editás aulas después). Idealmente cero."
         ),
     )
     c5.metric(
-        "Sub-utilizados", run.n_clases_subutilizadas,
+        "Sub-utilizados (de la última corrida)", _n_sub_corrida,
         help=(
             "Horarios en aulas mucho más grandes que los inscriptos "
-            "esperados. No es un problema grave, pero indica margen "
+            "esperados (esperados < capacidad · (1 − tolerancia de "
+            "subutilización)), contados al terminar la última corrida; "
+            "misma definición que 'Calidad del resultado'. No es un "
+            "problema grave, pero indica margen "
             "de mejora de ajuste (aulas grandes que podrían usarse "
             "para grupos más grandes)."
         ),
@@ -1387,7 +1395,7 @@ def _compute_estado_metricas(
     """Recorre el patrón en vivo y calcula métricas del estado actual:
 
     - ``asignados`` / ``total``: horarios (no virtuales) con aula.
-    - ``sobre``: horarios con ``cap < esperados * (1 - tol_over)``.
+    - ``sobre``: horarios con ``esperados > cap`` (misma definición que Calidad).
     - ``manuales``: horarios con ``aula_asignada_manualmente=True``.
     - ``colisiones``: cantidad de pares de horarios que comparten
       aula y se superponen en el mismo día.
@@ -1460,8 +1468,7 @@ def _compute_estado_metricas(
         1 for h in horarios_no_virt if h.aula_asignada_manualmente
     )
 
-    # Sobre-ocupación en vivo (usando tolerancias del último run).
-    tol_over = latest.tol_over if latest is not None else 0.0
+    # Sobre-ocupación en vivo (estado actual del plan).
     esperados_por_com = get_inscriptos_esperados_por_comision(
         session, plan_id,
     )
@@ -1478,7 +1485,8 @@ def _compute_estado_metricas(
             continue
         insc = float(esperados_por_com.get(h.comision_id, 0.0) or 0.0)
         cap = cap_por_aula.get(h.aula_id, 0)
-        if insc > 0 and cap < insc * (1 - tol_over):
+        # Misma definición que "Calidad del resultado" (R5-04, D-080).
+        if clasificar_ocupacion(insc, cap, 0.0) == "sobre":
             sobre += 1
 
     # Colisiones: dos horarios del plan comparten aula y se superponen
@@ -1628,8 +1636,8 @@ def _render_estado_metricas(metricas: dict) -> None:
         metricas["sobre"],
         help=(
             "Horarios cuyo aula asignada tiene capacidad menor a los "
-            "inscriptos esperados, superando la tolerancia configurada "
-            "en la última corrida. Idealmente cero."
+            "inscriptos esperados (estado actual del plan; misma "
+            "definición que 'Calidad del resultado'). Idealmente cero."
         ),
     )
     if metricas["colisiones"] > 0:

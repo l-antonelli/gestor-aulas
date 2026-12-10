@@ -25,7 +25,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Optional
 
-from sqlmodel import Session, select
+from sqlmodel import Session, func, select
 
 from src.database.models import (
     ComisionDB,
@@ -450,3 +450,16 @@ def get_or_create_comision_by_numero(
     return create_comision_for_schedule(
         session, schedule_id, materia_codigo, numero=numero,
     )
+
+
+def contar_comisiones_de_planes(session: Session) -> int:
+    """Comisiones que viven en planes de cursada (R5-05).
+
+    No cuenta las "plantillas" de los cronogramas (``schedule_id``): en
+    Inicio, 704 = 352 del plan + 352 plantillas era un número que ninguna
+    otra pantalla mostraba.
+    """
+    return session.exec(
+        select(func.count()).select_from(ComisionDB)
+        .where(ComisionDB.plan_cursada_id.is_not(None))  # type: ignore[union-attr]
+    ).one()

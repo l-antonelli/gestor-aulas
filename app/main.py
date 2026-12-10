@@ -57,19 +57,27 @@ def inicio() -> None:
 
     # Show quick stats
     from src.database.connection import get_session
-    from src.database.models import MateriaDB, AulaDB, ComisionDB, HorarioDB
+    from src.database.models import MateriaDB, AulaDB, HorarioDB
+    from src.services.comision_service import contar_comisiones_de_planes
     from sqlmodel import select
 
     with next(get_session()) as session:
         n_materias = len(list(session.exec(select(MateriaDB)).all()))
         n_aulas = len(list(session.exec(select(AulaDB)).all()))
-        n_comisiones = len(list(session.exec(select(ComisionDB)).all()))
+        n_comisiones = contar_comisiones_de_planes(session)
         n_horarios = len(list(session.exec(select(HorarioDB)).all()))
 
     col1, col2, col3, col4 = st.columns(4)
     col1.metric("Materias", n_materias)
     col2.metric("Aulas", n_aulas)
-    col3.metric("Comisiones", n_comisiones)
+    col3.metric(
+        "Comisiones (en planes)",
+        n_comisiones,
+        help=(
+            "Comisiones de todos los planes de cursada. No cuenta las "
+            "plantillas que traen los cronogramas."
+        ),
+    )
     col4.metric("Horarios", n_horarios)
 
 
