@@ -972,6 +972,19 @@ class ValidationStatus:
     listo_para_plan: bool
     badge: str
 
+    @property
+    def generable_con_advertencia(self) -> bool:
+        """True si el cronograma está validado y al día pero con problemas de
+        contenido: el asistente "Generar plan" lo admite previa confirmación
+        explícita de la lista de problemas (R5-03). Sin validar o con cambios
+        posteriores no: sus números no son confiables."""
+        return (
+            self.validation is not None
+            and not self.stale
+            and bool(self.problemas)
+            and not self.listo_para_plan
+        )
+
 
 def _describir_problemas(val: ScheduleValidationDB) -> list[str]:
     """Enumera problemas concretos de una validacion.
@@ -1102,6 +1115,25 @@ def explicar_cronogramas_no_listos(estados: list[ValidationStatus]) -> str:
     return "\n\n".join(partes) or (
         "Ningún cronograma del ciclo está listo para generar un plan."
     )
+
+
+def texto_advertencia_generar_plan(nombre: str, problemas: list[str]) -> str:
+    """Aviso previo a generar un plan desde un cronograma con problemas."""
+    lista = "\n".join(f"- {p}" for p in problemas)
+    return (
+        f"El cronograma **{nombre}** tiene problemas de contenido:\n\n"
+        f"{lista}\n\n"
+        "El plan se genera igual con lo que el cronograma tiene: lo que "
+        "falta no va a estar en el plan. Confirmá para continuar."
+    )
+
+
+def clave_aceptacion_problemas(schedule_id: str, problemas: list[str]) -> str:
+    """Clave de la casilla "Entiendo los problemas": cambia si el cronograma o
+    su lista de problemas cambian, así una validación nueva hay que volver a
+    aceptarla."""
+    huella = hashlib.sha1("\n".join(problemas).encode("utf-8")).hexdigest()[:10]
+    return f"wizard_acepta_problemas_{schedule_id}_{huella}"
 
 
 def esta_listo_para_plan(

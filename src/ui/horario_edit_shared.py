@@ -99,7 +99,7 @@ def render_preview_impacto_edicion(
             st.dataframe(
                 _rows_col,
                 hide_index=True,
-                use_container_width=True,
+                width="stretch",
             )
 
     if preview.conflictos_agregados:
@@ -134,7 +134,7 @@ def render_preview_impacto_edicion(
                     for c in preview.conflictos_agregados
                 ],
                 hide_index=True,
-                use_container_width=True,
+                width="stretch",
             )
 
     if preview.duplicados_mismo_dia:

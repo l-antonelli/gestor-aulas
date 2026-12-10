@@ -45,6 +45,7 @@ ORIGIN_LABEL = {
     "ui:materias": "UI Materias",
     "ui:carreras": "UI Carreras",
     "script": "script",
+    "lp:run": "Asignador de aulas",
 }
 
 ENTITY_LABEL = {

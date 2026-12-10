@@ -196,6 +196,20 @@ def _reglas_a_default(
     con.execute("UPDATE dictados SET virtual=NULL WHERE virtual IS NOT NULL")
 
 
+# D-093: la descripción no puede decir "Actual" (queda vieja sola).
+DESCRIPCIONES_DE_CICLOS = {
+    "2026-1C": "Primer cuatrimestre 2026",
+    "2026-2C": "Segundo cuatrimestre 2026",
+}
+
+
+def _descripciones_de_ciclos(con: sqlite3.Connection) -> None:
+    for ciclo_id, descripcion in DESCRIPCIONES_DE_CICLOS.items():
+        if con.execute("UPDATE ciclos SET descripcion=? WHERE id=?",
+                       (descripcion, ciclo_id)).rowcount != 1:
+            raise ValueError(f"El ciclo {ciclo_id!r} no existe.")
+
+
 def _una_fila(con: sqlite3.Connection, tabla: str, nombre: str) -> str:
     ids = [r[0] for r in con.execute(
         f"SELECT id FROM {tabla} WHERE nombre=?", (nombre,)).fetchall()]
@@ -287,6 +301,7 @@ def construir_base(
         con.execute("PRAGMA foreign_keys=ON")
         try:
             _reglas_a_default(con, nombres.obligatorias_virtuales)
+            _descripciones_de_ciclos(con)
             plan_id = _una_fila(con, "planificaciones_cursada", nombres.plan)
             cronograma_id = _una_fila(con, "schedules", nombres.cronograma)
             _plan_limpio_y_normalizado(con, plan_id, cronograma_id)
@@ -376,6 +391,10 @@ def verificar(
             assert version <= actual, "user_version más nuevo que la app"
         assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok", \
             "integrity_check"
+        for ciclo_id, descripcion in DESCRIPCIONES_DE_CICLOS.items():
+            assert con.execute("SELECT descripcion FROM ciclos WHERE id=?",
+                               (ciclo_id,)).fetchone() == (descripcion,), \
+                f"descripción del ciclo {ciclo_id}"
         assert n("SELECT count(*) FROM dictados WHERE virtual IS NOT NULL") == 0, \
             "dictados con Virtual explícito"
         assert n("SELECT count(*) FROM carreras WHERE dicta_recursado=1") == 0, \

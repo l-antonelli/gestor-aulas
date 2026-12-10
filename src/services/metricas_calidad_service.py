@@ -42,6 +42,7 @@ from src.database.models import (
     SedeDB,
 )
 from src.services.asignacion_aulas_helpers import (
+    clasificar_ocupacion,
     sede_preferida_desde_sets,
 )
 from src.services.grupo_materia_service import (
@@ -54,6 +55,7 @@ from src.services.plan_generation_service import (
     get_inscriptos_esperados_por_comision,
 )
 from src.services.resolucion_jerarquica import resolve_virtual
+from src.services.tiempo import formatear_hora_local
 
 
 # =============================================================================
@@ -70,6 +72,10 @@ class MetricasCobertura:
     n_horarios_en_sede_preferida: int = 0
     n_horarios_en_sede_alternativa: int = 0
     n_horarios_sin_sede_preferida: int = 0
+    # Los horarios contados en ``n_horarios_en_sede_alternativa``, para que
+    # otras pantallas (Gestión de asignaciones) muestren el mismo conjunto
+    # (R5-04): ``{"horario", "aula_id", "sede_asignada", "sede_preferida"}``.
+    horarios_en_sede_alternativa: list = field(default_factory=list)
     n_comisiones_total: int = 0
     n_comisiones_completas: int = 0
 
@@ -125,6 +131,23 @@ class MetricasCalidad:
 # =============================================================================
 # Cálculo
 # =============================================================================
+
+
+def horarios_fuera_de_sede_preferida(
+    session: Session, plan_id: str,
+) -> list[dict]:
+    """Horarios presenciales del plan asignados a una sede alternativa.
+
+    Es el mismo conjunto que cuenta "Calidad del resultado"
+    (``cobertura.n_horarios_en_sede_alternativa``): una sola definición de
+    sede preferida (la del asignador: laboratorios, set DURO o primera sede
+    blanda según el modo vigente del grupo). Cada item:
+    ``{"horario", "aula_id", "sede_asignada", "sede_preferida"}``.
+    """
+    return list(
+        compute_metricas_calidad(session, plan_id)
+        .cobertura.horarios_en_sede_alternativa
+    )
 
 
 def compute_metricas_calidad(
@@ -300,6 +323,12 @@ def compute_metricas_calidad(
             metricas.cobertura.n_horarios_en_sede_preferida += 1
         else:
             metricas.cobertura.n_horarios_en_sede_alternativa += 1
+            metricas.cobertura.horarios_en_sede_alternativa.append({
+                "horario": h,
+                "aula_id": h.aula_id,
+                "sede_asignada": sede_asignada,
+                "sede_preferida": sede_pref,
+            })
     metricas.cobertura.n_comisiones_completas = len(comisiones_completas)
 
     # -------------------------------------------------------------------------
@@ -321,7 +350,8 @@ def compute_metricas_calidad(
         mat_nombre = materia_info.nombre if materia_info else h.codigo_materia
         comision = next((c for c in comisiones if c.id == h.comision_id), None)
         com_nombre = comision.nombre if comision else "?"
-        if insc > cap:
+        estado_ocupacion = clasificar_ocupacion(insc, cap, tol_under)
+        if estado_ocupacion == "sobre":
             metricas.ocupacion.n_sobreocupados += 1
             metricas.ocupacion.sobrecupo_total_asientos += int(insc - cap)
             item = {
@@ -338,7 +368,7 @@ def compute_metricas_calidad(
             }
             if peor_sobre is None or item["faltantes"] > peor_sobre["faltantes"]:
                 peor_sobre = item
-        elif insc < cap * (1 - tol_under):
+        elif estado_ocupacion == "sub":
             metricas.ocupacion.n_subutilizados += 1
             asientos_ociosos = int(cap - insc)
             metricas.ocupacion.subutilizacion_total_asientos += asientos_ociosos
@@ -432,8 +462,8 @@ def compute_metricas_calidad(
     if ultimo_run is not None:
         metricas.lp.objetivo = ultimo_run.objective_value
         metricas.lp.tiempo_solve_segundos = ultimo_run.solver_seconds
-        metricas.lp.fecha_ultima_corrida = ultimo_run.run_at.strftime(
-            "%Y-%m-%d %H:%M"
+        metricas.lp.fecha_ultima_corrida = formatear_hora_local(
+            ultimo_run.run_at
         )
         metricas.lp.status_ultima_corrida = ultimo_run.status
         metricas.lp.n_ediciones_manuales_respetadas = (

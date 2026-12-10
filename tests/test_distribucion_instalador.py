@@ -966,7 +966,7 @@ def test_lanzador_no_borra_mueve_ni_renombra_la_base(lanzador):
 def test_lanzador_los_unicos_borrados_son_del_venv_de_la_app(lanzador):
     borrados = [
         l for l in _comandos_del_lanzador(lanzador)
-        if re.search(r"(^|\s)(del|erase|rd|rmdir)\s", l)
+        if re.search(r"(^|\s)(del|erase|rd|rmdir)\s", l) and not l.startswith("powershell")
     ]
     assert borrados, "se esperaba el borrado del .venv"
     for l in borrados:
@@ -1174,3 +1174,92 @@ def test_prueba_script_cubre_basenueva_con_copia_y_desinstalacion_silenciosa(ps1
     assert "database_antes-de-reinstalar_" in ps1
     assert "unins000.exe" in ps1
     assert re.search(r"desinstal", ps1, re.I) and "datos" in ps1.lower()
+
+
+# ---------------------------------------------------------------------------
+# D-080: la consola del lanzador abre minimizada y con un título claro
+# ---------------------------------------------------------------------------
+#
+# La ventana negra ES la aplicación (Streamlit corre dentro): cerrarla cierra la
+# app. Por eso arranca minimizada (para que no estorbe) y con un título que dice
+# que no se cierre. Como minimizada un error quedaría escondido, los errores
+# abren un cartel de Windows que manda a esa ventana.
+
+TITULO_CONSOLA = "Gestor de Aulas: no cerrar"
+
+
+def test_lanzador_pone_titulo_claro_a_la_consola_al_arrancar(lanzador):
+    lineas = _lineas_lanzador(lanzador)
+    assert f"title {TITULO_CONSOLA}" in lineas
+    # Antes de cualquier trabajo largo (uv sync tarda ~1 minuto la primera vez).
+    assert lineas.index(f"title {TITULO_CONSOLA}") < _indice(lineas, '"%UV_BIN%" sync')
+    assert lineas.index(f"title {TITULO_CONSOLA}") < _indice(lineas, "set \"UV_BIN=")
+
+
+def test_lanzador_dice_que_la_ventana_es_la_app_y_que_cerrarla_la_cierra(lanzador):
+    lineas = _lineas_lanzador(lanzador)
+    inicio = _indice(lineas, "echo Iniciando la aplicacion")
+    fin = _indice(lineas, '"%UV_BIN%" run streamlit')
+    texto = " ".join(lineas[inicio:fin]).lower()
+    assert "no la cierres" in texto or "no cierres" in texto
+    assert "minimizada" in texto and "barra de tareas" in texto
+    assert "cerrarla" in texto or "si la cerras" in texto or "cierra la aplicacion" in texto
+    assert "deja de funcionar" in texto or "se cierra la aplicacion" in texto
+
+
+def test_lanzador_con_la_consola_minimizada_todo_error_abre_un_cartel_de_windows(lanzador):
+    lineas = _lineas_lanzador(lanzador)
+    pausas = [i for i, l in enumerate(lineas) if l.lower() == "pause"]
+    assert len(pausas) >= 5, "se esperaban las 5 salidas con error del lanzador"
+    for i in pausas:
+        previas = lineas[max(0, i - 12):i]
+        assert "call :avisar_error" in [l.lower() for l in previas], (
+            f"el error de la línea {i + 1} quedaría escondido en la ventana minimizada"
+        )
+
+
+def test_lanzador_el_aviso_de_error_usa_un_cartel_y_cambia_el_titulo(lanzador):
+    lineas = _lineas_lanzador(lanzador)
+    bloque = [l for l in _bloque(lineas, ":avisar_error")]
+    texto = "\n".join(bloque)
+    assert "title Gestor de Aulas: error" in bloque
+    assert "MessageBox" in texto and "powershell" in texto.lower()
+    assert ">nul 2>&1" in texto, "si PowerShell no está, el aviso falla en silencio y el error sigue en consola"
+    assert [l for l in bloque if l][-1].lower() == "exit /b 0", "tiene que volver a quien lo llamó"
+    # El cartel manda a la ventana de la barra de tareas.
+    assert "barra de tareas" in texto.lower() and "Gestor de Aulas: error" in texto
+    # `call :etiqueta` sólo se llega desde un `call`: la subrutina va después del arranque.
+    assert lineas.index(":avisar_error") > lineas.index("goto end")
+
+
+def test_lanzador_el_cartel_de_error_no_rompe_la_sintaxis_de_cmd(lanzador):
+    lineas = _lineas_lanzador(lanzador)
+    texto = "\n".join(_bloque(lineas, ":avisar_error"))
+    # Dentro del comando de PowerShell: comillas simples adentro y sin %, ! ni ^.
+    comando = [l for l in texto.splitlines() if "MessageBox" in l][0]
+    interior = re.search(r'-Command "(.*)"', comando).group(1)
+    assert '"' not in interior
+    assert not re.search(r"[%!^&|<>]", interior)
+
+
+def test_iss_los_accesos_directos_y_la_apertura_posterior_arrancan_minimizados(iss):
+    iconos = re.search(r"^\[Icons\](.*?)^\[", iss, re.S | re.M).group(1)
+    lineas = [l for l in iconos.splitlines() if l.strip().startswith("Name:")]
+    assert len(lineas) == 2
+    for l in lineas:
+        assert "runminimized" in l, l
+    run = re.search(r"^\[Run\](.*?)^\[", iss, re.S | re.M).group(1)
+    assert "runminimized" in run
+
+
+def test_prueba_script_verifica_que_el_acceso_directo_arranca_minimizado(ps1):
+    assert "WScript.Shell" in ps1 and "CreateShortcut" in ps1
+    assert re.search(r"WindowStyle\s+-eq\s+7", ps1)
+    assert "Gestor de Aulas.lnk" in ps1
+
+
+def test_readme_explica_que_la_ventana_negra_es_la_app_y_arranca_minimizada(readme):
+    plano = _plano(readme).lower()
+    assert "minimizada" in plano
+    assert "gestor de aulas: no cerrar" in plano
+    assert "cerrarla" in plano or "si se cierra" in plano

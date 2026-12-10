@@ -12,6 +12,10 @@ REM variable de entorno DATABASE_URL (src/database/connection.py).
 setlocal
 cd /d "%~dp0"
 
+REM La consola ES la aplicacion (Streamlit corre adentro): cerrarla cierra la app.
+REM Los accesos directos la abren minimizada; el titulo avisa que no se cierre.
+title Gestor de Aulas: no cerrar
+
 set "UV_BIN=%~dp0bin\uv.exe"
 set "DATOS_DIR=%LOCALAPPDATA%\GestorAulas\data"
 set "DB_FILE=%DATOS_DIR%\database.db"
@@ -21,6 +25,7 @@ if not exist "%UV_BIN%" (
     echo   %UV_BIN%
     echo.
     echo La instalacion parece incompleta. Volve a correr el instalador.
+    call :avisar_error
     pause
     exit /b 1
 )
@@ -57,6 +62,7 @@ if not exist "%PYTHON_EXE%" (
     echo   %PYTHON_EXE%
     echo.
     echo La instalacion parece incompleta. Volve a correr el instalador.
+    call :avisar_error
     pause
     exit /b 1
 )
@@ -72,7 +78,9 @@ echo.
 echo Iniciando la aplicacion...
 echo La app se va a abrir en el navegador en http://localhost:8501
 echo.
-echo Para cerrar la aplicacion, cerra esta ventana de terminal.
+echo IMPORTANTE: esta ventana ES la aplicacion y queda minimizada en la barra de tareas.
+echo No la cierres mientras uses el Gestor de Aulas: si la cerras, la aplicacion deja de funcionar.
+echo Para cerrar la aplicacion, cerra esta ventana.
 echo ===================================================================
 echo.
 
@@ -97,6 +105,7 @@ echo.
 echo No pude crear la base de datos inicial en:
 echo   %DB_FILE%
 echo Revisa que haya espacio en disco y permisos de escritura.
+call :avisar_error
 pause
 exit /b 1
 
@@ -105,6 +114,7 @@ echo.
 echo No pude actualizar la base de datos. La aplicacion NO se abrio.
 echo Si el problema es la copia de seguridad, la base quedo sin cambios.
 echo Copiar el mensaje de error de arriba y contactar al soporte.
+call :avisar_error
 pause
 exit /b 1
 
@@ -132,8 +142,17 @@ echo y abrir la app de nuevo. Si sigue igual, esa no era la causa.
 echo.
 echo Copiar el mensaje de error de arriba y contactar al soporte.
 echo Tus datos no se tocaron.
+call :avisar_error
 pause
 exit /b 1
+
+:avisar_error
+REM La consola esta minimizada: un error quedaria escondido. Se cambia el titulo
+REM y se abre un cartel de Windows que manda a esa ventana. Si PowerShell no
+REM esta disponible falla en silencio y el detalle sigue en la consola.
+title Gestor de Aulas: error
+powershell -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms; [void][System.Windows.Forms.MessageBox]::Show('No se pudo abrir el Gestor de Aulas. El detalle del error esta en la ventana negra de la barra de tareas (Gestor de Aulas: error).','Gestor de Aulas')" >nul 2>&1
+exit /b 0
 
 :end
 endlocal

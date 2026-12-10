@@ -353,7 +353,7 @@ def _render_panel_calidad(plan_id: str, key_ns: str) -> None:
                 "Horarios que cayeron en una sede admisible pero no "
                 "preferida — típicamente porque la preferida se "
                 "saturó. Se pueden ver los detalles en el mapa de "
-                "saturación (vista Preferida vs. Máxima)."
+                "saturación (vista Preferida)."
             ),
         )
         if m.cobertura.n_horarios_sin_sede_preferida > 0:
@@ -504,7 +504,7 @@ def _render_panel_calidad(plan_id: str, key_ns: str) -> None:
                             "porcentaje": "% del total",
                         }
                     ),
-                    hide_index=True, use_container_width=True,
+                    hide_index=True, width="stretch",
                 )
         if m.aulas.aulas_ociosas:
             with st.expander(
@@ -520,7 +520,7 @@ def _render_panel_calidad(plan_id: str, key_ns: str) -> None:
                             "capacidad": "Cap.",
                         }
                     )[["Aula", "Sede", "Tipo", "Cap."]],
-                    hide_index=True, use_container_width=True,
+                    hide_index=True, width="stretch",
                 )
 
     # --- Fila 4: LP + traslados ---
@@ -547,8 +547,8 @@ def _render_panel_calidad(plan_id: str, key_ns: str) -> None:
             help=(
                 "Valor de la función objetivo (menor es mejor). "
                 "Sirve para comparar corridas con configuraciones "
-                "distintas: si bajás λ_sede_pref y el objetivo se "
-                "mantiene, la corrida fue más flexible."
+                "distintas: si bajás el peso de preferencia de sede y "
+                "el objetivo se mantiene, la corrida fue más flexible."
             ),
         )
         c3.metric(
@@ -592,7 +592,7 @@ def _render_panel_calidad(plan_id: str, key_ns: str) -> None:
                             "aula_2": "Aula 2",
                         }
                     ),
-                    hide_index=True, use_container_width=True,
+                    hide_index=True, width="stretch",
                 )
 
 
@@ -689,7 +689,7 @@ def _render_acciones_del_plan(
                             for it in preview.a_teorica
                         ],
                         hide_index=True,
-                        use_container_width=True,
+                        width="stretch",
                     )
             if preview.a_laboratorio:
                 with st.expander(
@@ -707,7 +707,7 @@ def _render_acciones_del_plan(
                             for it in preview.a_laboratorio
                         ],
                         hide_index=True,
-                        use_container_width=True,
+                        width="stretch",
                     )
 
             if st.button(
@@ -877,33 +877,44 @@ with tab_planes:
                     if st.button(
                         "🗑️ Eliminar",
                         key=f"lp_delete_{_plan.id}",
-                        help="Borra el plan y todo su contenido.",
+                        help=(
+                            "Borra el plan y todo su contenido (te pide "
+                            "confirmar antes)."
+                        ),
                     ):
+                        st.session_state["plan_a_eliminar"] = _plan.id
+
+                # Confirmación en dos pasos (R5-01): dice qué se borra.
+                if st.session_state.get("plan_a_eliminar") == _plan.id:
+                    from src.services.plan_generation_service import (
+                        contar_dependientes_plan,
+                        delete_plan_cascade,
+                        texto_que_se_borra_del_plan,
+                    )
+                    with next(get_session()) as _cs:
+                        _cuenta = contar_dependientes_plan(_cs, _plan.id)
+                    st.warning(
+                        texto_que_se_borra_del_plan(_plan.nombre, _cuenta),
+                        icon="⚠️",
+                    )
+                    _cf_si, _cf_no, _ = st.columns([2, 1, 3])
+                    with _cf_si:
+                        _confirma = st.button(
+                            f"Sí, eliminar {_plan.nombre}",
+                            type="primary",
+                            key=f"lp_delete_confirm_{_plan.id}",
+                        )
+                    with _cf_no:
+                        _cancela = st.button(
+                            "Cancelar", key=f"lp_delete_cancel_{_plan.id}",
+                        )
+                    if _cancela:
+                        st.session_state.pop("plan_a_eliminar", None)
+                        st.rerun()
+                    if _confirma:
                         with next(get_session()) as _ds:
-                            _clases = list(_ds.exec(
-                                select(ClaseDB)
-                                .where(ClaseDB.plan_cursada_id == _plan.id)
-                            ).all())
-                            for _c in _clases:
-                                _ds.delete(_c)
-                            _coms = list(_ds.exec(
-                                select(ComisionDB)
-                                .where(ComisionDB.plan_cursada_id == _plan.id)
-                            ).all())
-                            for _com in _coms:
-                                _hors = list(_ds.exec(
-                                    select(HorarioDB)
-                                    .where(HorarioDB.comision_id == _com.id)
-                                ).all())
-                                for _h in _hors:
-                                    _ds.delete(_h)
-                                _ds.delete(_com)
-                            _db_plan = _ds.get(
-                                PlanificacionCursadaDB, _plan.id,
-                            )
-                            if _db_plan:
-                                _ds.delete(_db_plan)
-                            _ds.commit()
+                            delete_plan_cascade(_ds, _plan.id)
+                        st.session_state.pop("plan_a_eliminar", None)
                         # Si borré el activo, resetear session_state.
                         if _is_active:
                             from src.ui.planes_sidebar import (
@@ -994,8 +1005,10 @@ with tab_planes:
                 "**Paso 1: Seleccionar cronograma y crear borrador**"
             )
             st.caption(
-                "Solo se pueden usar cronogramas **validados y "
-                "vigentes** (sin cambios desde la última validación). "
+                "Se pueden usar cronogramas **validados y vigentes** (sin "
+                "cambios desde la última validación). Si tienen problemas "
+                "de contenido (faltantes, conflictos), podés generar el "
+                "plan igual confirmando la lista de problemas. "
                 "Al continuar, se crea un plan **borrador** (inactivo) "
                 "con las comisiones y horarios derivados. En el paso "
                 "siguiente lo podés editar libremente sin afectar al "
@@ -1034,9 +1047,16 @@ with tab_planes:
                     "Cargá uno desde **📅 Cronogramas**."
                 )
             else:
-                _w_valid_ids = [
+                _w_ok_ids = [
                     sid for sid, s in _w_sched_status.items() if s["ok"]
                 ]
+                # R5-03: validados y al día pero con problemas de contenido
+                # se pueden usar previa confirmación explícita.
+                _w_aviso_ids = [
+                    sid for sid, s in _w_sched_status.items()
+                    if not s["ok"] and s["estado"].generable_con_advertencia
+                ]
+                _w_valid_ids = _w_ok_ids + _w_aviso_ids
                 if not _w_valid_ids:
                     from src.services.cronograma_validation_service import (
                         explicar_cronogramas_no_listos,
@@ -1051,7 +1071,7 @@ with tab_planes:
                         )
                 else:
                     _sel_sched_w = st.selectbox(
-                        "Cronograma (solo validados y vigentes)",
+                        "Cronograma (validados y vigentes)",
                         options=_w_valid_ids,
                         format_func=lambda sid: (
                             f"{_w_sched_status[sid]['badge']} — "
@@ -1060,9 +1080,31 @@ with tab_planes:
                         key="wizard_sel_sched",
                     )
 
+                    _w_acepta_problemas = True
+                    if _sel_sched_w in _w_aviso_ids:
+                        from src.services.cronograma_validation_service import (
+                            clave_aceptacion_problemas,
+                            texto_advertencia_generar_plan,
+                        )
+                        _w_est = _w_sched_status[_sel_sched_w]
+                        st.warning(
+                            texto_advertencia_generar_plan(
+                                _w_est["schedule"].nombre,
+                                _w_est["estado"].problemas,
+                            ),
+                            icon="⚠️",
+                        )
+                        _w_acepta_problemas = st.checkbox(
+                            "Entiendo los problemas y quiero generar el "
+                            "plan igual",
+                            key=clave_aceptacion_problemas(
+                                _sel_sched_w, _w_est["estado"].problemas,
+                            ),
+                        )
+
                     _no_validos = [
                         (sid, s) for sid, s in _w_sched_status.items()
-                        if not s["ok"]
+                        if sid not in _w_valid_ids
                     ]
                     if _no_validos:
                         with st.expander(
@@ -1114,7 +1156,10 @@ with tab_planes:
                         "Crear borrador y continuar →",
                         type="primary",
                         key="wizard_create_draft",
-                        disabled=not _w_nombre.strip(),
+                        disabled=(
+                            not _w_nombre.strip()
+                            or not _w_acepta_problemas
+                        ),
                     ):
                         from src.services.plan_generation_service import (
                             preview_plan_from_schedule,
@@ -1176,18 +1221,11 @@ with tab_planes:
                         key="wizard_cancel",
                         help=(
                             "Borra el plan borrador y todas sus "
-                            "comisiones, horarios y clases. No se "
-                            "puede deshacer."
+                            "comisiones, horarios y clases (te pide "
+                            "confirmar antes)."
                         ),
                     ):
-                        from src.services.plan_generation_service import (
-                            delete_plan_cascade,
-                        )
-                        with next(get_session()) as _ds:
-                            delete_plan_cascade(_ds, _wizard_plan_id)
-                        _wizard_reset()
-                        st.toast("Plan borrador eliminado.")
-                        st.rerun()
+                        st.session_state["wizard_cancel_pendiente"] = True
                 with _bc2:
                     if st.button(
                         "✅ Confirmar y salir del wizard",
@@ -1218,6 +1256,44 @@ with tab_planes:
                         f"(borrador inactivo)</span>",
                         unsafe_allow_html=True,
                     )
+
+                # Cancelar borra el plan: confirmación en dos pasos, igual
+                # que "Eliminar" en la lista de planes (hallazgo 6, D-095).
+                if st.session_state.get("wizard_cancel_pendiente"):
+                    from src.services.plan_generation_service import (
+                        contar_dependientes_plan,
+                        delete_plan_cascade,
+                        texto_que_se_borra_del_plan,
+                    )
+                    with next(get_session()) as _cs:
+                        _cuenta_w = contar_dependientes_plan(
+                            _cs, _wizard_plan_id,
+                        )
+                    st.warning(
+                        texto_que_se_borra_del_plan(
+                            _wizard_plan.nombre, _cuenta_w,
+                        ),
+                        icon="⚠️",
+                    )
+                    _wc_si, _wc_no, _ = st.columns([2, 2, 3])
+                    with _wc_si:
+                        _wc_confirma = st.button(
+                            f"Sí, borrar {_wizard_plan.nombre}",
+                            type="primary", key="wizard_cancel_confirm",
+                        )
+                    with _wc_no:
+                        _wc_sigue = st.button(
+                            "No, seguir editando", key="wizard_cancel_keep",
+                        )
+                    if _wc_sigue:
+                        st.session_state.pop("wizard_cancel_pendiente", None)
+                        st.rerun()
+                    if _wc_confirma:
+                        with next(get_session()) as _ds:
+                            delete_plan_cascade(_ds, _wizard_plan_id)
+                        _wizard_reset()
+                        st.toast("Plan borrador eliminado.")
+                        st.rerun()
 
                 st.caption(
                     "💡 Editá comisiones, horarios, tipo de clase, "

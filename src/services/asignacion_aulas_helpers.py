@@ -274,7 +274,7 @@ class InfeasibilityDiagnosis:
             )
         for item in self.hall_violators:
             msgs.append(
-                f"❌ Hall: {item['n_horarios']} horarios sólo pueden "
+                f"❌ Laboratorios compartidos: {item['n_horarios']} horarios sólo pueden "
                 f"ir a {item['n_aulas']} aula(s) en común "
                 f"(día {item['dia']}). "
                 f"Horarios: {', '.join(item['materias'])}; "
@@ -348,8 +348,8 @@ def diagnose_infeasibility(
 
             if es_r10:
                 razon = (
-                    "ningún aula admisible por R8 (restricción de "
-                    "sede por grupo de materias). Revisá las sedes "
+                    "ningún aula admisible por la restricción de "
+                    "sede del grupo de materias. Revisá las sedes "
                     "admisibles del grupo de la materia "
                     f"({h.materia_codigo})."
                 )
@@ -1105,6 +1105,7 @@ def compute_heatmap_por_sede(
     aula_sede_id: dict[str, str],
     sede_nombre: dict[str, str],
     *,
+    sede_blanda_preferida_por_materia: dict[str, str | None] | None = None,
     granularidad_minutos: int = 15,
     hora_inicio: int = 7,
     hora_fin: int = 23,
@@ -1133,6 +1134,13 @@ def compute_heatmap_por_sede(
             dict o el valor es None, se asume que admite todas las sedes.
         aula_sede_id: mapping aula_id → sede_id.
         sede_nombre: mapping sede_id → nombre legible.
+        sede_blanda_preferida_por_materia: para las materias de un grupo
+            en modo BLANDO, la primera sede de la lista blanda. La vista
+            Preferida cuenta sus teóricas ahí (y no en la sede del lab ni
+            en la primera admisible). Con valor ``None`` (grupo BLANDO sin
+            lista blanda) sus teóricas no suman en ninguna sede de la
+            vista Preferida. Las materias que no figuran siguen la regla
+            de ``sede_preferida_para_horario``.
         granularidad_minutos, hora_inicio, hora_fin: idem otros heatmaps.
 
     Returns:
@@ -1238,6 +1246,14 @@ def compute_heatmap_por_sede(
             "demanda": _zeros_i(),
             "oferta": _zeros_i(),
             "cat_ganadora": [["" for _ in range(n_dias)] for _ in range(n_slots)],
+            # Peor caso de la vista Dura: sin esto la vista Dura de "Peor
+            # caso" mostraba los números de la Preferida.
+            "ratio_dura": _zeros_f(),
+            "demanda_dura": _zeros_i(),
+            "oferta_dura": _zeros_i(),
+            "cat_ganadora_dura": [
+                ["" for _ in range(n_dias)] for _ in range(n_slots)
+            ],
         }
 
     # Inicializo data por sede.
@@ -1262,6 +1278,12 @@ def compute_heatmap_por_sede(
         )
         for mc in materias_unicas
     }
+    sin_preferida: set[str] = set()
+    for mc, sede_blanda in (sede_blanda_preferida_por_materia or {}).items():
+        if mc in sede_pref_por_materia:
+            sede_pref_por_materia[mc] = sede_blanda
+            if sede_blanda is None:
+                sin_preferida.add(mc)
 
     # Para cada celda × sede, agrupar horarios por categoría, con 3
     # contadores paralelos (Fase 3.5):
@@ -1321,7 +1343,11 @@ def compute_heatmap_por_sede(
                 # Vista PREFERIDA: sólo la sede preferida (si existe) o
                 # fallback a todas las admisibles cuando no hay
                 # preferida (materia común sin default).
-                if sede_pref is not None:
+                if h.materia_codigo in sin_preferida:
+                    # BLANDO sin lista blanda: sin sede preferida, no suma
+                    # en ninguna (sigue en "Total sin sede").
+                    sedes_pref = set()
+                elif sede_pref is not None:
                     sedes_pref = (
                         {sede_pref} if sede_pref in sedes_con_aulas else set()
                     )
@@ -1386,6 +1412,10 @@ def compute_heatmap_por_sede(
         peor_dem_cell = 0
         peor_of_cell = 0
         peor_cat_cell = ""
+        peor_ratio_dura_cell = 0.0
+        peor_dem_dura_cell = 0
+        peor_of_dura_cell = 0
+        peor_cat_dura_cell = ""
         for cat, datos in grupos.items():
             d_dura = len(datos["dura"])
             d_pref = len(datos["preferida"])
@@ -1439,6 +1469,20 @@ def compute_heatmap_por_sede(
                 peor_dem_cell = d_pref
                 peor_of_cell = o
                 peor_cat_cell = cat
+            if d_dura > 0 and (
+                r_dura > peor_ratio_dura_cell or (
+                    r_dura == peor_ratio_dura_cell
+                    and d_dura > peor_dem_dura_cell
+                )
+            ):
+                peor_ratio_dura_cell = r_dura
+                peor_dem_dura_cell = d_dura
+                peor_of_dura_cell = o
+                peor_cat_dura_cell = cat
+        data[sede]["peor"]["demanda_dura"][si][di] = peor_dem_dura_cell
+        data[sede]["peor"]["oferta_dura"][si][di] = peor_of_dura_cell
+        data[sede]["peor"]["ratio_dura"][si][di] = peor_ratio_dura_cell
+        data[sede]["peor"]["cat_ganadora_dura"][si][di] = peor_cat_dura_cell
         data[sede]["peor"]["demanda"][si][di] = peor_dem_cell
         data[sede]["peor"]["oferta"][si][di] = peor_of_cell
         data[sede]["peor"]["ratio"][si][di] = peor_ratio_cell
@@ -1877,6 +1921,7 @@ def horarios_que_intersectan_rango(
     aula_sede_id: dict[str, str],
     *,
     incluir_no_demandantes: bool = False,
+    sede_blanda_preferida_por_materia: dict[str, str | None] | None = None,
 ) -> dict:
     """Para el inspector de franja: devuelve los horarios que
     intersectan alguno de los días/slots seleccionados, marcando si
@@ -1897,6 +1942,10 @@ def horarios_que_intersectan_rango(
         sede_id_inspeccionada: la sede que se está inspeccionando.
         materia_lab_map: aulas-lab compatibles por materia.
         aula_sede_id: mapping aula_id → sede_id.
+        sede_blanda_preferida_por_materia: materias de un grupo BLANDO →
+            primera sede de su lista blanda (``None`` si la lista está
+            vacía). Sus teóricas cuentan sólo en esa sede (o en ninguna),
+            como la vista Preferida del mapa.
         incluir_no_demandantes: si True, devuelve también horarios que
             intersectan el rango pero NO demandan la sede inspeccionada
             (contexto). Si False, solo los demandantes.
@@ -1939,6 +1988,10 @@ def horarios_que_intersectan_rango(
 
     def _demanda_sede(h: HorarioSlot) -> bool:
         """¿El horario admite la sede inspeccionada (R8 + lab)?"""
+        blandas = sede_blanda_preferida_por_materia or {}
+        if h.materia_codigo in blandas and h.tipo_clase != "laboratorio":
+            # None = BLANDO sin lista blanda: no cuenta en ninguna sede.
+            return sede_id_inspeccionada == blandas[h.materia_codigo]
         admis = sedes_admisibles_por_materia.get(h.materia_codigo)
         if admis is None:
             return True
@@ -2191,3 +2244,123 @@ def validar_particion_factible(
                 ),
             })
     return problemas
+
+
+def clasificar_ocupacion(
+    insc: float, cap: float, tol_under: float,
+) -> str | None:
+    """Única definición de sobre/sub-ocupación de un horario (R5-04, D-080).
+
+    - ``"sobre"``: los inscriptos esperados superan la capacidad del aula.
+    - ``"sub"``: los inscriptos esperados quedan por debajo de
+      ``cap · (1 − tol_under)``.
+    - ``"ok"``: el resto.
+    - ``None``: el aula no tiene capacidad (no hay nada que clasificar).
+
+    Es la que usa "Calidad del resultado"; la corrida del asignador guarda el
+    mismo cálculo y las pantallas de Aulas lo muestran con el mismo criterio.
+    """
+    if cap <= 0:
+        return None
+    if insc > cap:
+        return "sobre"
+    if insc < cap * (1 - tol_under):
+        return "sub"
+    return "ok"
+
+
+# =============================================================================
+# Textos del diagnóstico IIS (hallazgo 2 de la revisión Opus, D-095)
+# =============================================================================
+
+def encabezado_regla_iis(
+    ri: str, det: dict, principal: Optional[str], descripcion: str,
+) -> tuple[str, bool]:
+    """Título del expander de una regla del diagnóstico y si va abierto.
+
+    Una regla que no se alcanzó a probar (por tiempo o porque falló el
+    solver) no se presenta como descartada: no se sabe si es la causa.
+    """
+    if det.get("no_probado_por_tiempo"):
+        return f"⏱️ {descripcion} *(no probado por tiempo)*", False
+    if det.get("no_probado_por_error"):
+        return (
+            f"⚠️ {descripcion} *(no se pudo probar: falló el solver)*", False,
+        )
+    feas = det.get("feasible_relajado", False)
+    falso_pos = det.get("es_falso_positivo", False)
+    if feas and not falso_pos:
+        icono = "❌" if ri == principal else "⚠️"
+        sufijo = (
+            "(causa principal)" if ri == principal
+            else "(también podría aportar)"
+        )
+        return f"{icono} **{descripcion}** {sufijo}", True
+    if feas and falso_pos:
+        return f"➖ {descripcion} *(probablemente no es la causa real)*", False
+    return f"✅ {descripcion} *(no es problema por sí sola)*", False
+
+
+# Las pruebas del diagnóstico se identifican con códigos internos ("R8",
+# "R8 · Grupo X"); en pantalla van en palabras (hallazgo 12).
+_NOMBRES_PRUEBA_IIS = {
+    "R3": "más clases simultáneas que aulas",
+    "R4": "horas de teoría y laboratorio",
+    "R5": "horarios sin tipo",
+    "R8": "restricción de sede",
+    "R11": "sedes consecutivas",
+    "R12": "misma sede por comisión",
+}
+
+
+# Ejes que se combinan con "pasar un grupo a BLANDO" ("Grupo X + margen_cero").
+_NOMBRES_EJE_IIS = {
+    "sin_forzar_misma_sede": "sin forzar misma sede por comisión",
+    "margen_cero": "margen entre sedes en 0",
+}
+
+
+def nombre_prueba_iis(etiqueta: str) -> str:
+    """``"R8 · Grupo X"`` → ``"restricción de sede · Grupo X"``;
+    ``"Grupo X + margen_cero"`` → ``"Grupo X + margen entre sedes en 0"``."""
+    if " + " in etiqueta:
+        grupo, _, eje = etiqueta.rpartition(" + ")
+        return f"{grupo} + {_NOMBRES_EJE_IIS.get(eje, eje)}"
+    codigo, sep, resto = etiqueta.partition(" · ")
+    return _NOMBRES_PRUEBA_IIS.get(codigo, codigo) + sep + resto
+
+
+def texto_no_probados_con_causa(no_probados: list[str]) -> str:
+    """Aviso de pruebas sin hacer por tiempo, para agregar a un resumen que
+    ya tiene una causa principal. Sin causa principal no se usa: ahí
+    ``texto_sin_causa_iis`` ya lista lo no probado."""
+    if not no_probados:
+        return ""
+    return (
+        "\n\n⏱️ **No probado por tiempo** (el diagnóstico se corta para "
+        "no demorar minutos): "
+        + ", ".join(nombre_prueba_iis(n) for n in no_probados) + "."
+    )
+
+
+def texto_sin_causa_iis(no_probados: list[str]) -> str:
+    """Texto cuando ninguna regla probada explica la infactibilidad.
+
+    "Combina varias condiciones" sólo se afirma si todas las pruebas se
+    hicieron; con pruebas sin hacer por tiempo no se puede saber.
+    """
+    if no_probados:
+        return (
+            "**No se pudo identificar la causa.** Quedaron pruebas sin "
+            "hacer por tiempo ("
+            + ", ".join(nombre_prueba_iis(n) for n in no_probados)
+            + "): el "
+            "diagnóstico se corta para no demorar minutos, así que no se "
+            "puede afirmar que la infactibilidad combine varias condiciones."
+        )
+    return (
+        "**No se pudo identificar una sola causa.** Ninguna de las reglas "
+        "probadas, al ignorarse por separado, permite resolver el modelo. "
+        "Eso significa que la infactibilidad **combina varias condiciones "
+        "a la vez**."
+    )

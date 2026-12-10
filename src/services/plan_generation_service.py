@@ -14,6 +14,7 @@ from src.database.models import (
     ClaseDB, ScheduleEntryDB, PlanificacionCursadaDB, ComisionDB, HorarioDB,
     MateriaDB, ScheduleDB, ConfiguracionHoraria,
     PlanEstudioDB, CicloPlanVersionDB, DictadoDB, IgnoredConflictDB,
+    LPRunDB, MateriaForecastConfigDB, PlanValidationDB,
 )
 from src.database.crud import schedule_crud, planificacion_crud, materia_crud
 from src.services.comision_service import numeros_para_n_comisiones
@@ -1117,9 +1118,62 @@ def get_coef_sum_por_materia(
     return {mc: float(s or 0.0) for mc, s in rows}
 
 
-def delete_plan_cascade(session: Session, plan_cursada_id: str) -> bool:
+def contar_dependientes_plan(session: Session, plan_cursada_id: str) -> dict[str, int]:
+    """Cuenta lo que se pierde al borrar el plan (para la confirmación)."""
+    n_comisiones = session.exec(
+        select(func.count()).select_from(ComisionDB)
+        .where(ComisionDB.plan_cursada_id == plan_cursada_id)
+    ).one()
+    n_horarios = session.exec(
+        select(func.count()).select_from(HorarioDB)
+        .join(ComisionDB, HorarioDB.comision_id == ComisionDB.id)
+        .where(ComisionDB.plan_cursada_id == plan_cursada_id)
+    ).one()
+    n_clases = session.exec(
+        select(func.count()).select_from(ClaseDB)
+        .where(ClaseDB.plan_cursada_id == plan_cursada_id)
+    ).one()
+    n_corridas = session.exec(
+        select(func.count()).select_from(LPRunDB)
+        .where(LPRunDB.plan_cursada_id == plan_cursada_id)
+    ).one()
+    return {
+        "comisiones": n_comisiones,
+        "horarios": n_horarios,
+        "clases": n_clases,
+        "corridas": n_corridas,
+    }
+
+
+def texto_que_se_borra_del_plan(nombre: str, cuenta: dict[str, int]) -> str:
+    """Frase de la confirmación: qué se pierde al borrar el plan."""
+    def n(cant: int, uno: str, varios: str) -> str:
+        return f"{cant} {uno if cant == 1 else varios}"
+
+    partes = [
+        n(cuenta["comisiones"], "comisión", "comisiones"),
+        n(cuenta["horarios"], "horario", "horarios"),
+    ]
+    if cuenta.get("clases"):
+        partes.append(n(cuenta["clases"], "clase", "clases"))
+    if cuenta.get("corridas"):
+        partes.append(n(cuenta["corridas"], "corrida del asignador", "corridas del asignador"))
+    return (
+        f"Vas a eliminar el plan **{nombre}** y con él: "
+        + ", ".join(partes)
+        + ". **No se puede deshacer.**"
+    )
+
+
+def delete_plan_cascade(
+    session: Session, plan_cursada_id: str, *, commit: bool = True,
+) -> bool:
     """Borra un plan y todas sus dependencias en orden FK seguro:
-    clases -> horarios -> comisiones -> plan.
+    clases -> horarios -> comisiones -> corridas del LP, conflictos
+    ignorados, validaciones y config de forecast -> plan.
+
+    Con ``commit=False`` no confirma la transacción (lo usa el borrado de un
+    ciclo, que confirma al final).
 
     Devuelve True si el plan existia y se borro. False si no existia.
     """
@@ -1146,8 +1200,23 @@ def delete_plan_cascade(session: Session, plan_cursada_id: str) -> bool:
             session.delete(h)
         session.delete(com)
 
+    # Lo que sólo cuelga del plan (R5-08): corridas del LP, conflictos
+    # ignorados, validaciones y config de forecast.
+    for modelo in (
+        LPRunDB, IgnoredConflictDB, PlanValidationDB, MateriaForecastConfigDB,
+    ):
+        for fila in session.exec(
+            select(modelo).where(modelo.plan_cursada_id == plan_cursada_id)  # type: ignore[attr-defined]
+        ).all():
+            session.delete(fila)
+
+    # Los hijos se borran antes que el plan (orden FK).
+    session.flush()
     session.delete(plan)
-    session.commit()
+    if commit:
+        session.commit()
+    else:
+        session.flush()
     return True
 
 

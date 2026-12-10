@@ -211,7 +211,7 @@ def _dialog_edit_horario():
             "⚠️ Guardar de todos modos" if _hay_riesgo else "Guardar"
         )
         if st.button(
-            _btn_label, type="primary", use_container_width=True,
+            _btn_label, type="primary", width="stretch",
             disabled=bool(_preview_slot and _preview_slot.error),
         ):
             cambios: dict = {}
@@ -251,7 +251,7 @@ def _dialog_edit_horario():
             del st.session_state["_pme_pending_click"]
             st.rerun()
     with col2:
-        if st.button("Eliminar", use_container_width=True):
+        if st.button("Eliminar", width="stretch"):
             with next(get_session()) as session:
                 _h = session.get(HorarioDB, pending["horario_id"])
                 if _h is not None:
@@ -265,7 +265,7 @@ def _dialog_edit_horario():
             del st.session_state["_pme_pending_click"]
             st.rerun()
     with col3:
-        if st.button("Cancelar", use_container_width=True):
+        if st.button("Cancelar", width="stretch"):
             st.session_state["_pme_processed_click"] = pending["_key"]
             del st.session_state["_pme_pending_click"]
             st.rerun()
@@ -341,7 +341,7 @@ def _dialog_add_horario():
 
     col1, col2 = st.columns(2)
     with col1:
-        if st.button("Confirmar", type="primary", use_container_width=True):
+        if st.button("Confirmar", type="primary", width="stretch"):
             _tipo_val = None if new_tipo == "sin determinar" else new_tipo
             _label_to_virtual_map = {"Heredar": None, "Sí": True, "No": False}
             _virtual_val = _label_to_virtual_map.get(new_virtual_lbl)
@@ -379,7 +379,7 @@ def _dialog_add_horario():
             del st.session_state["_pme_pending_select"]
             st.rerun()
     with col2:
-        if st.button("Cancelar", use_container_width=True):
+        if st.button("Cancelar", width="stretch"):
             st.session_state["_pme_processed_select"] = pending["_key"]
             del st.session_state["_pme_pending_select"]
             st.rerun()
@@ -1056,7 +1056,7 @@ def _render_bulk_horario_editor(
             ),
         },
         num_rows="dynamic",
-        use_container_width=True,
+        width="stretch",
         hide_index=True,
         key=f"{key_ns}_de_horarios_{plan_id}_{materia_codigo}",
     )
@@ -1200,7 +1200,7 @@ def _render_coef_y_forecast_header(
             "Normalizar",
             key=f"{key_ns}_norm_coef_{plan.id}_{materia_codigo}",
             help="Reasigna pesos uniformemente (1/n)",
-            use_container_width=True,
+            width="stretch",
         ):
             with next(get_session()) as _norm_s:
                 _norm_coef(_norm_s, plan.id, materia_codigo)

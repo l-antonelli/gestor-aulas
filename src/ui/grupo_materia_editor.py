@@ -182,7 +182,7 @@ def _render_selector_grupo(
                 if st.button(
                     "➕ Nuevo",
                     key="btn_crear_grupo_toggle",
-                    use_container_width=True,
+                    width="stretch",
                 ):
                     st.session_state["mostrar_crear_grupo"] = (
                         not st.session_state.get(
@@ -236,11 +236,11 @@ def _render_selector_grupo(
                 with col_ok:
                     submitted = st.form_submit_button(
                         "Crear grupo", type="primary",
-                        use_container_width=True,
+                        width="stretch",
                     )
                 with col_cancel:
                     cancel = st.form_submit_button(
-                        "Cancelar", use_container_width=True,
+                        "Cancelar", width="stretch",
                     )
                 if cancel:
                     st.session_state.pop("mostrar_crear_grupo", None)
@@ -468,8 +468,8 @@ def _render_editor_grupo(
         st.markdown("#### 🎯 Sedes preferidas (modo BLANDO)")
         st.caption(
             "Cuando el asignador corre este grupo en modo BLANDO, la "
-            "**primera** sede es la preferida (cost 0), las **siguientes** "
-            "son alternativas con costo `λ_sede_pref` por horario "
+            "**primera** sede es la preferida (sin costo), las **siguientes** "
+            "son alternativas con un costo por horario "
             "desplazado. Reordenalas con ↑ / ↓."
         )
         # Re-hidratación: como fingerprint usamos la tupla ordenada de
@@ -501,8 +501,8 @@ def _render_editor_grupo(
 
         if not blandas_local:
             st.caption(
-                "_(Lista vacía — el modo BLANDO no aplica R10 para este "
-                "grupo.)_"
+                "_(Lista vacía — en modo BLANDO este grupo no tiene "
+                "sede preferida.)_"
             )
 
         for i, sede_id in enumerate(blandas_local):
@@ -557,7 +557,7 @@ def _render_editor_grupo(
                 if st.button(
                     "Agregar",
                     key=f"blad_btn_{grupo.id}",
-                    use_container_width=True,
+                    width="stretch",
                 ):
                     blandas_local.append(
                         sede_id_by_nombre[add_choice]
@@ -575,7 +575,7 @@ def _render_editor_grupo(
                 "💾 Guardar cambios",
                 type="primary",
                 key=f"save_{grupo.id}",
-                use_container_width=True,
+                width="stretch",
             ):
                 try:
                     nombre_final = (
@@ -608,7 +608,7 @@ def _render_editor_grupo(
             st.button(
                 "↺ Descartar",
                 key=f"reset_{grupo.id}",
-                use_container_width=True,
+                width="stretch",
                 on_click=_descartar_cambios_del_grupo,
                 args=(grupo.id, grupo.modo_asignacion, blandas_order_key, blandas_source_key),
             )
@@ -627,7 +627,7 @@ def _render_editor_grupo(
                 disabled=disabled,
                 help=delete_help,
                 key=f"del_{grupo.id}",
-                use_container_width=True,
+                width="stretch",
             ):
                 try:
                     delete_grupo(session, grupo.id)
@@ -1017,7 +1017,7 @@ def _render_acciones_masivas(
                 label,
                 type=btn_type,
                 key="acciones_masivas_btn",
-                use_container_width=True,
+                width="stretch",
                 disabled=not destino_id or not materias_filtradas,
             ):
                 if not confirmando:
@@ -1120,7 +1120,7 @@ def _dialog_reasignar_materia(
             "💾 Confirmar",
             type="primary",
             key=f"dialog_reasign_ok_{materia_codigo}",
-            use_container_width=True,
+            width="stretch",
             disabled=not destino_grupo,
         ):
             from src.database.connection import get_session
@@ -1141,7 +1141,7 @@ def _dialog_reasignar_materia(
         if st.button(
             "↺ Cancelar",
             key=f"dialog_reasign_cancel_{materia_codigo}",
-            use_container_width=True,
+            width="stretch",
         ):
             st.rerun()
 
@@ -1181,7 +1181,7 @@ def _render_tabla_reasignacion(
             if c4.button(
                 "🔀 Reasignar",
                 key=f"reasign_btn_{m.codigo}",
-                use_container_width=True,
+                width="stretch",
             ):
                 _dialog_reasignar_materia(
                     materia_codigo=m.codigo,

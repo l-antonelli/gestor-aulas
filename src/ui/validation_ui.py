@@ -160,7 +160,7 @@ def _render_plan(plan_id: str, key_ns: str) -> None:
         _run_button = st.button(
             "Validar plan", type="primary",
             key=f"{key_ns}_btn_validate",
-            use_container_width=True,
+            width="stretch",
         )
 
     # Re-prevalidar si cambio el toggle (comparado con el snapshot vivo)
@@ -537,7 +537,7 @@ def _render_horarios_fuera_config_section(
         if _rows:
             st.dataframe(
                 pd.DataFrame(_rows),
-                hide_index=True, use_container_width=True,
+                hide_index=True, width="stretch",
             )
 
         # Botón de ajuste masivo.
@@ -933,7 +933,7 @@ def _render_resumen_carreras(grupos: dict[str, dict]) -> None:
     )
     st.dataframe(
         _styler,
-        use_container_width=True, hide_index=True,
+        width="stretch", hide_index=True,
     )
 
 
@@ -1009,7 +1009,7 @@ def _render_completitud_desagregada_schedule(
                 })
             st.dataframe(
                 pd.DataFrame(rows_g),
-                use_container_width=True, hide_index=True,
+                width="stretch", hide_index=True,
             )
             # Detalles de faltantes por grupo. Fase I.1 (fix 2026-09-21):
             # ir agrupado en un expander padre para poder colapsar todo
@@ -1054,7 +1054,7 @@ def _render_completitud_desagregada_schedule(
                 })
             st.dataframe(
                 pd.DataFrame(rows_c),
-                use_container_width=True, hide_index=True,
+                width="stretch", hide_index=True,
             )
             # Faltantes por (carrera, año, cuatri). Fase I.1 (fix
             # 2026-09-21): agrupar bajo un expander padre.
@@ -1158,7 +1158,7 @@ def _render_carrera_subexpander(
                         })
                     st.dataframe(
                         pd.DataFrame(_ft_rows),
-                        use_container_width=True, hide_index=True,
+                        width="stretch", hide_index=True,
                     )
                     if source == "plan":
                         _render_edit_materia_selector(
@@ -1200,7 +1200,7 @@ def _render_carrera_subexpander(
                         })
                     st.dataframe(
                         pd.DataFrame(_ex_rows),
-                        use_container_width=True, hide_index=True,
+                        width="stretch", hide_index=True,
                     )
                     if source == "plan":
                         _render_edit_materia_selector(
@@ -1274,7 +1274,7 @@ def _render_edit_materia_selector(
         )
     with _ec2:
         if st.button(
-            "✏️ Editar materia", key=_btn_key, use_container_width=True,
+            "✏️ Editar materia", key=_btn_key, width="stretch",
         ):
             _request_edit_materia(key_ns, _options[_lbl])
             st.rerun()
@@ -1323,13 +1323,13 @@ def _render_dictado_action_selector(
     with _bcol1:
         if st.button(
             f"☑️ Todas ({len(_all_labels)})",
-            key=_all_btn_key, use_container_width=True,
+            key=_all_btn_key, width="stretch",
         ):
             st.session_state[_sel_key] = list(_all_labels)
             st.rerun()
     with _bcol2:
         if st.button(
-            "🚫 Ninguna", key=_clr_btn_key, use_container_width=True,
+            "🚫 Ninguna", key=_clr_btn_key, width="stretch",
         ):
             st.session_state[_sel_key] = []
             st.rerun()
@@ -1415,14 +1415,14 @@ def _render_dictado_action_selector(
                 if st.button(
                     f"🟢 Activar {len(_sel_labels)} dictado(s)",
                     key=_btn_key, type="primary",
-                    use_container_width=True,
+                    width="stretch",
                 ):
                     _aplicar_activar(marcar_virtual=False)
             with _bcol_v:
                 if st.button(
                     f"🌐 Activar y marcar virtual ({len(_sel_labels)})",
                     key=f"{_btn_key}_virtual",
-                    use_container_width=True,
+                    width="stretch",
                     help=(
                         "Marca los dictados como virtuales sólo para "
                         "este ciclo. La materia en el catálogo no se "
@@ -1487,7 +1487,7 @@ def _render_resolve_conflicto(
         if st.button(
             f"✏️ Editar {_label_codnom(_mat_a, mat_map)}",
             key=f"{key_ns}_resolve_edit_a_{carrera_codigo}",
-            use_container_width=True,
+            width="stretch",
         ):
             _request_edit_materia(key_ns, _mat_a)
             st.rerun()
@@ -1495,7 +1495,7 @@ def _render_resolve_conflicto(
         if st.button(
             f"✏️ Editar {_label_codnom(_mat_b, mat_map)}",
             key=f"{key_ns}_resolve_edit_b_{carrera_codigo}",
-            use_container_width=True,
+            width="stretch",
         ):
             _request_edit_materia(key_ns, _mat_b)
             st.rerun()
@@ -1584,7 +1584,7 @@ def _render_conflictos_carrera(
         st.markdown("**Resumen por año y cuatri**")
         st.dataframe(
             pd.DataFrame(_rs_rows),
-            use_container_width=True, hide_index=True,
+            width="stretch", hide_index=True,
         )
 
         # Detalle
@@ -1603,7 +1603,7 @@ def _render_conflictos_carrera(
         st.markdown(f"**Detalle ({len(activos)})**")
         st.dataframe(
             pd.DataFrame(_conf_rows),
-            use_container_width=True, hide_index=True,
+            width="stretch", hide_index=True,
         )
 
         # Resolver conflicto: sólo aplica para plan (editor inline).
@@ -1681,7 +1681,7 @@ def _render_conflictos_carrera(
         ]
         st.dataframe(
             pd.DataFrame(_ign_rows),
-            use_container_width=True, hide_index=True,
+            width="stretch", hide_index=True,
         )
 
         # Selector + boton para quitar de ignorados (deduplicado por par)
@@ -2500,7 +2500,7 @@ def _render_detalle_por_materia(
         )
         st.dataframe(
             pd.DataFrame(_cs_rows + [_tot]),
-            use_container_width=True, hide_index=True,
+            width="stretch", hide_index=True,
         )
 
     # =========================================================================
@@ -2536,7 +2536,7 @@ def _render_detalle_por_materia(
         })
     st.dataframe(
         pd.DataFrame(_disp_rows),
-        use_container_width=True, hide_index=True,
+        width="stretch", hide_index=True,
     )
 
     # =========================================================================
@@ -2623,7 +2623,7 @@ def _render_detalle_por_materia(
                 "Abrir todas",
                 key=f"{key_ns}_dpm_btn_open_all",
                 help="Expandir todas las materias visibles en la página actual.",
-                use_container_width=True,
+                width="stretch",
             ):
                 st.session_state[f"{key_ns}_dpm_force_expand"] = "open"
                 st.rerun()
@@ -2632,7 +2632,7 @@ def _render_detalle_por_materia(
                 "Cerrar todas",
                 key=f"{key_ns}_dpm_btn_close_all",
                 help="Colapsar todas las materias de la página actual.",
-                use_container_width=True,
+                width="stretch",
             ):
                 st.session_state[f"{key_ns}_dpm_force_expand"] = "close"
                 st.rerun()
@@ -2861,7 +2861,7 @@ def _render_schedule(
         _run_button = st.button(
             "Validar cronograma", type="primary",
             key=f"{key_ns}_btn_validate",
-            use_container_width=True,
+            width="stretch",
         )
 
     # Toggle global "Guardar como copia": cualquier mutacion via
