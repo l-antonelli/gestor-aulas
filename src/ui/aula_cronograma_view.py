@@ -1731,8 +1731,8 @@ def _render_panel_fuera_sede_preferida(
     ):
         st.caption(
             "Horarios asignados a una sede **alternativa** en lugar "
-            "de la preferida de su grupo (modo BLANDO). El asignador "
-            "pagó un costo por cada uno, típicamente porque la sede "
+            "de la preferida de su materia: la de su laboratorio o la "
+            "de su grupo (en modo DURO o BLANDO). Típicamente la sede "
             "preferida estaba saturada o no admitía el tipo de aula."
         )
         # Agrupar por (materia, sede alternativa) para lectura rápida.

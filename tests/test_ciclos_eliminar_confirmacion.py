@@ -14,12 +14,14 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy.pool import NullPool
+from sqlalchemy import text
 from sqlmodel import Session, SQLModel, create_engine, select
 from streamlit.testing.v1 import AppTest
 
 from src.database import connection
 from src.database.models import (
     CicloDB, ComisionDB, HorarioDB, MateriaDB, PlanificacionCursadaDB, SedeDB,
+    ScheduleDB, ScheduleEntryDB, ScheduleValidationDB,
 )
 
 PAGINA = str(Path(__file__).resolve().parents[1] / "app" / "pages" / "4_📆_Ciclos.py")
@@ -157,3 +159,49 @@ def test_cambiar_de_ciclo_despues_del_primer_clic_pide_empezar_de_nuevo(base_tem
 
     assert not _hay(at, "btn_confirm_delete_ciclo")
     assert _cuenta(eng, CicloDB) == 2
+
+
+def test_borrar_el_ciclo_no_deja_comisiones_plantilla_ni_validaciones_huerfanas(base_temporal):
+    """Un cronograma real tiene comisiones "plantilla" (ComisionDB con
+    schedule_id) y validaciones: si quedan, la base queda con filas que
+    apuntan a un ciclo y a un cronograma que ya no existen (hallazgo 7)."""
+    eng = base_temporal
+    with Session(eng) as s:
+        s.add(ScheduleDB(
+            id="sch1", ciclo_id="2026-1C", nombre="Cronograma",
+            fecha_upload=date(2026, 3, 1),
+        ))
+        s.flush()
+        for n in (1, 2):
+            s.add(ComisionDB(
+                id=f"pl{n}", materia_codigo="M1", schedule_id="sch1",
+                comision_key=f"M1-S{n}", nombre=f"Plantilla {n}", numero=n,
+                cupo=30, coef_asignacion=1.0,
+            ))
+        s.flush()
+        s.add(ScheduleEntryDB(
+            id="e1", schedule_id="sch1", codigo_materia="M1", dia="Lunes",
+            hora_inicio=time(8, 0), hora_fin=time(10, 0), comision_id="pl1",
+        ))
+        s.add(ScheduleValidationDB(
+            schedule_id="sch1", ciclo_id="2026-1C", entry_count_at_validation=1,
+            n_materias=1, n_clases=1, total_horas=2.0, n_esperadas=1,
+            n_cubiertas=1, n_faltantes=0,
+        ))
+        s.commit()
+
+    at = _abrir()
+    at.selectbox(key="delete_ciclo").select("2026-1C")
+    at.run()
+    at.button(key="btn_delete_ciclo").click()
+    at.run()
+    at.button(key="btn_confirm_delete_ciclo").click()
+    at.run()
+    assert not at.exception, at.exception
+
+    assert _cuenta(eng, ScheduleDB) == 0
+    assert _cuenta(eng, ScheduleEntryDB) == 0
+    assert _cuenta(eng, ScheduleValidationDB) == 0
+    assert _cuenta(eng, ComisionDB) == 0
+    with Session(eng) as s:
+        assert s.exec(text("PRAGMA foreign_key_check")).all() == []

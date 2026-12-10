@@ -76,3 +76,12 @@ def test_el_chequeo_muestra_el_nombre_de_la_regla_y_no_el_codigo(tmp_path):
     assert "bloqueo(s) detectado(s)" in visibles
     assert nombre_regla("R11") in visibles
     assert not re.search(r"\*\*R\d+", visibles), visibles
+
+
+def test_las_pruebas_del_diagnostico_se_muestran_en_palabras():
+    from src.services.asignacion_aulas_helpers import nombre_prueba_iis
+
+    assert nombre_prueba_iis("R8") == "restricción de sede"
+    assert nombre_prueba_iis("R8 · Grupo X") == "restricción de sede · Grupo X"
+    assert nombre_prueba_iis("combinaciones · resto") == "combinaciones · resto"
+    assert not JERGA.search(nombre_prueba_iis("R11"))

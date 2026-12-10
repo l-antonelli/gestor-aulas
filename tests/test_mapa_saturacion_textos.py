@@ -47,6 +47,9 @@ def _textos_de_pantalla(ruta: Path) -> list[tuple[int, str]]:
             and id(nodo) not in docstrings
             and len(nodo.value) > 4
             and re.search(r"\s", nodo.value)  # sin espacios = código interno
+            # etiquetas internas de las pruebas del diagnóstico ("R8 · grupo"):
+            # en pantalla pasan por nombre_prueba_iis
+            and not re.match(r"R\d+ · ", nodo.value)
         ):
             out.append((nodo.lineno, nodo.value))
     return out

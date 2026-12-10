@@ -141,12 +141,19 @@ def _materia(eng) -> MateriaDB:
         return s.get(MateriaDB, "M1")
 
 
-def _abrir() -> AppTest:
+def _abrir(todas: bool = True) -> AppTest:
+    """Abre Dictados en el ciclo 2026-1C. Por defecto la página no dibuja
+    ninguna carrera (R5-06, D-094): `todas=True` aprieta "Abrir todas" para
+    que se vean los controles de las materias."""
     at = AppTest.from_file(PAGINA, default_timeout=120)
     at.run()
     at.selectbox(key="sel_ciclo_dictados").select("2026-1C")
     at.run()
     assert not at.exception, at.exception
+    if todas:
+        at.button(key="dict_open_all").click()
+        at.run()
+        assert not at.exception, at.exception
     return at
 
 

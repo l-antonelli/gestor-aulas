@@ -50,6 +50,7 @@ from src.services.asignacion_aulas_helpers import (
     InfeasibilityDiagnosis,
     ValidationResult,
     clasificar_ocupacion,
+    texto_sin_causa_iis,
     compute_compat,
     dentro_del_horario_de_sede,
     compute_simultaneidad_groups,
@@ -1628,9 +1629,8 @@ def persist_run(
                     )
         else:
             _iis_resumen = (
-                "🔍 No se pudo identificar una causa única. La "
-                "infactibilidad combina varias condiciones del modelo. "
-                "Mirá el detalle abajo."
+                "🔍 " + texto_sin_causa_iis(iis.get("no_probados") or [])
+                + " Mirá el detalle abajo."
             )
             # Cuando el IIS probó combinaciones de dos ejes y alguna
             # rescató el modelo, engancharlas al resumen humano como
@@ -1707,19 +1707,27 @@ class _SinPresupuesto(Exception):
 class _PresupuestoIIS:
     """Reparte el tiempo del diagnóstico IIS entre sus pruebas.
 
-    Cada prueba corre con ``min(iis_timeout_seconds, timeout_seconds,
-    lo que queda del presupuesto)``. Si el solver no llega a decidir en ese
-    tiempo (ni factible ni infactible), la prueba queda "no probada por
-    tiempo" en vez de bloquear el diagnóstico.
+    El presupuesto es un plazo absoluto (``iis_presupuesto_seconds`` desde
+    que se crea): cuenta todo el tiempo, también el de armar los datos y el
+    modelo de cada prueba, no sólo el del solver. Cada prueba corre con
+    ``min(iis_timeout_seconds, timeout_seconds, lo que queda)``. Si el
+    solver no llega a decidir en ese tiempo (ni factible ni infactible), la
+    prueba queda "no probada por tiempo" en vez de bloquear el diagnóstico;
+    si el solver falla, queda en ``con_error`` (otra cosa que el tiempo).
     """
 
     def __init__(self, config: LPConfig, reloj=None):
         self.por_sondeo = config.iis_timeout_seconds
         self.tope_solver = config.timeout_seconds
         self.total = float(config.iis_presupuesto_seconds)
-        self.restante = float(config.iis_presupuesto_seconds)
         self.no_probados: list[str] = []
+        self.con_error: list[str] = []
         self._reloj = reloj or _time_mod.monotonic
+        self._t0 = self._reloj()
+
+    @property
+    def restante(self) -> float:
+        return max(0.0, self.total - (self._reloj() - self._t0))
 
     def _limite(self) -> int:
         return int(min(self.por_sondeo, self.tope_solver, self.restante))
@@ -1734,19 +1742,19 @@ class _PresupuestoIIS:
 
     def sondear(self, prob: pulp.LpProblem, etiqueta: str) -> Optional[bool]:
         """True/False si decidió si el modelo admite solución; None si no
-        alcanzó el tiempo (queda registrado en ``no_probados``)."""
+        alcanzó el tiempo (queda en ``no_probados``) o si el solver falló
+        (queda en ``con_error``)."""
         limite = self._limite()
         if limite < 1:
             self.marcar_no_probado(etiqueta)
             return None
         prob.setObjective(pulp.LpAffineExpression())
         solver = pulp.PULP_CBC_CMD(msg=False, timeLimit=limite)
-        t0 = self._reloj()
         try:
             estado = prob.solve(solver)
-        except Exception:  # pragma: no cover
-            estado = 0
-        self.restante -= self._reloj() - t0
+        except Exception:
+            self.con_error.append(etiqueta)
+            return None
         if estado == 1:
             return True
         if estado == -1:
@@ -1758,6 +1766,12 @@ class _PresupuestoIIS:
         return (
             "No probado por tiempo: el diagnóstico se corta a los "
             f"{self.por_sondeo} s por prueba y {int(self.total)} s en total."
+        )
+
+    def texto_con_error(self) -> str:
+        return (
+            "No se pudo probar: el solver falló al resolver esta prueba "
+            "(no es un problema de tiempo)."
         )
 
 
@@ -1953,6 +1967,13 @@ def _run_iis_relajacion(
     presupuesto = _PresupuestoIIS(config)
 
     def _item_no_probado(etiqueta: str) -> dict:
+        if etiqueta in presupuesto.con_error:
+            return {
+                "feasible_relajado": False,
+                "es_falso_positivo": False,
+                "no_probado_por_error": True,
+                "explicacion": presupuesto.texto_con_error(),
+            }
         presupuesto.marcar_no_probado(etiqueta)
         return {
             "feasible_relajado": False,
@@ -1960,6 +1981,67 @@ def _run_iis_relajacion(
             "no_probado_por_tiempo": True,
             "explicacion": presupuesto.texto_no_probado(),
         }
+
+    # R8 se aplica en `build_inputs` (filtro de sede sobre `compat`) y se
+    # prueba PRIMERO (hallazgo 1 de la revisión Opus, D-095): es la causa que
+    # el usuario puede arreglar con un clic (pasar un grupo a BLANDO).
+    # Relajar todo el filtro de sede a la vez es un problema difícil para
+    # CBC (con la base real no se decide ni en 100 s), pero pasar UN grupo
+    # DURO a BLANDO se decide en segundos: si alguno rescata el modelo, R8 es
+    # culpable (relajar todo el filtro es aún más permisivo) y no hace falta
+    # la prueba total. Sólo se prueba con session/plan_id.
+    if session is not None and plan_id is not None:
+        try:
+            grupos_rescate = _iss_r10_grupos_rescate(
+                session=session,
+                plan_id=plan_id,
+                base_config=config,
+                presupuesto=presupuesto,
+                reservar=0.4 * presupuesto.total,
+            )
+            if grupos_rescate:
+                item_r10: dict = {
+                    "feasible_relajado": True,
+                    "es_falso_positivo": False,
+                    "explicacion": explicaciones["R8"],
+                    "grupos_rescate": grupos_rescate,
+                }
+            else:
+                if presupuesto.agotado:
+                    raise _SinPresupuesto()
+                inputs_r10 = build_inputs(
+                    session, plan_id, config, relax_r10=True,
+                )
+                prob_r10, _ = build_model(inputs_r10, config)
+                feas_r10 = presupuesto.sondear(prob_r10, "R8")
+                if feas_r10 is None:
+                    raise _SinPresupuesto()
+                item_r10 = {
+                    "feasible_relajado": feas_r10,
+                    "es_falso_positivo": False,
+                    "explicacion": (
+                        explicaciones["R8"] if feas_r10 else
+                        "Sin el filtro de sede el modelo sigue infactible "
+                        "— la sede no es la causa por sí sola."
+                    ),
+                }
+            detalles["R8"] = item_r10
+        except _SinPresupuesto:
+            detalles["R8"] = _item_no_probado("R8")
+        except Exception as exc:  # pragma: no cover
+            # Si algo falla, R8 queda como no probado y el motivo se
+            # registra (antes se ocultaba y el diagnóstico no podía
+            # señalar ningún grupo).
+            import logging
+            logging.getLogger(__name__).exception("Falló la prueba de relajación de la restricción de sede")
+            detalles["R8"] = {
+                "feasible_relajado": False,
+                "es_falso_positivo": False,
+                "explicacion": (
+                    "No se pudo probar la relajación de la restricción de sede "
+                    f"({type(exc).__name__}: {exc})."
+                ),
+            }
 
     for ri in reglas_del_modelo:
         if presupuesto.agotado:
@@ -2086,64 +2168,6 @@ def _run_iis_relajacion(
 
         detalles[ri] = item
 
-    # R8 se aplica en `build_inputs` (filtro de sede sobre `compat`).
-    # Para probarlo, reconstruimos los inputs con `relax_r10=True` y
-    # corremos el modelo original. Sólo tiene sentido si tenemos
-    # session/plan_id — sino saltamos.
-    if session is not None and plan_id is not None:
-        try:
-            if presupuesto.agotado:
-                raise _SinPresupuesto()
-            inputs_r10 = build_inputs(
-                session, plan_id, config, relax_r10=True,
-            )
-            prob_r10, _ = build_model(inputs_r10, config)
-            feas_r10 = presupuesto.sondear(prob_r10, "R8")
-            if feas_r10 is None:
-                raise _SinPresupuesto()
-            item_r10: dict = {
-                "feasible_relajado": feas_r10,
-                "es_falso_positivo": False,
-                "explicacion": (
-                    explicaciones["R8"] if feas_r10 else
-                    "Sin el filtro de sede el modelo sigue infactible "
-                    "— la sede no es la causa por sí sola."
-                ),
-            }
-            # Cuando R8 es culpable, refinamos: probamos pasar cada
-            # grupo DURO a BLANDO por separado para identificar QUÉ
-            # grupo específico está causando la infactibilidad. La
-            # UI usa esta lista para recomendar acciones concretas
-            # ("pasá el grupo X a BLANDO").
-            if feas_r10:
-                grupos_rescate = _iss_r10_grupos_rescate(
-                    session=session,
-                    plan_id=plan_id,
-                    base_config=config,
-                    presupuesto=presupuesto,
-                )
-                if grupos_rescate:
-                    item_r10["grupos_rescate"] = grupos_rescate
-            detalles["R8"] = item_r10
-        except _SinPresupuesto:
-            detalles["R8"] = _item_no_probado("R8")
-        except Exception as exc:  # pragma: no cover
-            # Si algo falla, R8 queda como no probado y el motivo se
-            # registra (antes se ocultaba y el diagnóstico no podía
-            # señalar ningún grupo).
-            import logging
-            logging.getLogger(__name__).exception(
-                "Falló la prueba de relajación de la restricción de sede"
-            )
-            detalles["R8"] = {
-                "feasible_relajado": False,
-                "es_falso_positivo": False,
-                "explicacion": (
-                    "No se pudo probar la relajación de la restricción de sede "
-                    f"({type(exc).__name__}: {exc})."
-                ),
-            }
-
     # Construir la lista de culpables reales (excluyendo falsos
     # positivos) y elegir la principal.
     reglas_probadas = list(detalles.keys())
@@ -2254,9 +2278,10 @@ def _iss_combinaciones_rescate(
     resultados: list[dict] = []
     n_pruebas = 0
     CAP_PRUEBAS = 40
+    sin_presupuesto = False
 
     for g in grupos:
-        if n_pruebas >= CAP_PRUEBAS:
+        if n_pruebas >= CAP_PRUEBAS or sin_presupuesto:
             break
         modo_actual = modos_actuales.get(g.id, "DURO")
         if modo_actual != "DURO":
@@ -2285,6 +2310,10 @@ def _iss_combinaciones_rescate(
             if n_pruebas >= CAP_PRUEBAS:
                 break
             if presupuesto is not None and presupuesto.agotado:
+                presupuesto.marcar_no_probado(
+                    "combinaciones · resto de grupos",
+                )
+                sin_presupuesto = True
                 break
             n_pruebas += 1
             try:
@@ -2321,6 +2350,7 @@ def _iss_r10_grupos_rescate(
     plan_id: str,
     base_config: LPConfig,
     presupuesto: Optional[_PresupuestoIIS] = None,
+    reservar: float = 0.0,
 ) -> list[dict]:
     """Cuando el IIS detecta que R8 es culpable, prueba pasar cada
     grupo DURO a BLANDO por separado. Devuelve la lista de grupos
@@ -2354,8 +2384,6 @@ def _iss_r10_grupos_rescate(
         select(GrupoMateriaDB).order_by(GrupoMateriaDB.nombre)  # type: ignore[arg-type]
     ).all())
     for g in grupos:
-        if presupuesto is not None and presupuesto.agotado:
-            break
         modo_actual = modos_actuales.get(g.id, "DURO")
         if modo_actual != "DURO":
             continue
@@ -2384,6 +2412,16 @@ def _iss_r10_grupos_rescate(
         if n_mat == 0:
             continue
 
+        # Sin presupuesto no se prueba: queda dicho que faltan grupos. Con
+        # un rescate ya encontrado también se corta si queda menos de lo
+        # reservado para las otras reglas (`reservar`, en segundos).
+        if presupuesto is not None and (
+            presupuesto.agotado
+            or (resultados and presupuesto.restante < reservar)
+        ):
+            presupuesto.marcar_no_probado("R8 · resto de grupos")
+            break
+
         # Correr el LP con este grupo pasado a BLANDO.
         try:
             nuevos_modos = dict(modos_actuales)
@@ -2392,7 +2430,7 @@ def _iss_r10_grupos_rescate(
             inputs_test = build_inputs(session, plan_id, cfg_test)
             prob_test, _ = build_model(inputs_test, cfg_test)
             if presupuesto is not None:
-                _ok = presupuesto.sondear(prob_test, f"Restricción de sede · {g.nombre}")
+                _ok = presupuesto.sondear(prob_test, f"R8 · {g.nombre}")
             else:
                 _ok = es_factible(prob_test, cfg_test)
             if _ok:
