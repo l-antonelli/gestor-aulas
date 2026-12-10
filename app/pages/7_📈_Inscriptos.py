@@ -125,7 +125,7 @@ def _render_materia_expander(
                 edited = st.data_editor(
                     df,
                     num_rows="dynamic",
-                    use_container_width=True,
+                    width="stretch",
                     hide_index=True,
                     column_config={
                         "Año": st.column_config.NumberColumn(
@@ -177,7 +177,7 @@ def _render_materia_expander(
                         )
                         st.rerun()
             else:
-                st.dataframe(df, hide_index=True, use_container_width=True)
+                st.dataframe(df, hide_index=True, width="stretch")
 
         with c2:
             # =====================================================
@@ -544,7 +544,7 @@ with st.expander(
                     for f in _pv.filas_ok
                 ])
                 st.dataframe(
-                    _df_pv, use_container_width=True, hide_index=True,
+                    _df_pv, width="stretch", hide_index=True,
                 )
 
             if st.button(
@@ -839,7 +839,7 @@ with st.expander("🧩 Cobertura por período", expanded=False):
             st.dataframe(
                 _df_cob,
                 hide_index=True,
-                use_container_width=True,
+                width="stretch",
                 column_config={
                     "Materia": st.column_config.TextColumn(
                         "Materia", width="large",
@@ -920,7 +920,7 @@ if _show_without_data:
                 edited = st.data_editor(
                     _empty_df,
                     num_rows="dynamic",
-                    use_container_width=True,
+                    width="stretch",
                     hide_index=True,
                     column_config={
                         "Año": st.column_config.NumberColumn(

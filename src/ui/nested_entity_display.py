@@ -96,7 +96,7 @@ class NestedEntityDisplay:
             if st.button(
                 f"➕ Agregar {child_name}",
                 key=f"add_{child_name}_{parent_id}",
-                use_container_width=True,
+                width="stretch",
             ):
                 # Store state to show creation form
                 state_key = f"show_create_form_{child_name}_{parent_id}"
@@ -234,7 +234,7 @@ class NestedEntityDisplay:
                 "✏️",
                 key=f"edit_{child_model.__name__}_{entity_id}_{index}",
                 help="Editar",
-                use_container_width=True,
+                width="stretch",
             ):
                 if on_edit:
                     on_edit(entity)
@@ -246,7 +246,7 @@ class NestedEntityDisplay:
                 "🗑️",
                 key=f"delete_{child_model.__name__}_{entity_id}_{index}",
                 help="Eliminar",
-                use_container_width=True,
+                width="stretch",
                 type="secondary",
             ):
                 # Store delete confirmation state
@@ -264,7 +264,7 @@ class NestedEntityDisplay:
                 if st.button(
                     "Cancelar",
                     key=f"cancel_delete_{child_model.__name__}_{entity_id}_{index}",
-                    use_container_width=True,
+                    width="stretch",
                 ):
                     st.session_state[confirm_key] = False
                     st.rerun()
@@ -274,7 +274,7 @@ class NestedEntityDisplay:
                     "Confirmar",
                     key=f"confirm_delete_btn_{child_model.__name__}_{entity_id}_{index}",
                     type="primary",
-                    use_container_width=True,
+                    width="stretch",
                 ):
                     st.session_state[confirm_key] = False
                     if on_delete:
@@ -309,7 +309,7 @@ class NestedEntityDisplay:
             if st.button(
                 "Seleccionar todos",
                 key=f"select_all_{child_model.__name__}",
-                use_container_width=True,
+                width="stretch",
                 disabled=len(selected_ids) == len(related_entities),
             ):
                 # Select all entities
@@ -322,7 +322,7 @@ class NestedEntityDisplay:
             if st.button(
                 "Limpiar selección",
                 key=f"clear_selection_{child_model.__name__}",
-                use_container_width=True,
+                width="stretch",
                 disabled=len(selected_ids) == 0,
             ):
                 st.session_state[bulk_selection_key] = set()
@@ -333,7 +333,7 @@ class NestedEntityDisplay:
             if st.button(
                 "🗑️ Eliminar seleccionados",
                 key=f"bulk_delete_{child_model.__name__}",
-                use_container_width=True,
+                width="stretch",
                 disabled=len(selected_ids) == 0,
                 type="secondary",
             ):
@@ -354,7 +354,7 @@ class NestedEntityDisplay:
                 if st.button(
                     "Cancelar",
                     key=f"cancel_bulk_delete_{child_model.__name__}",
-                    use_container_width=True,
+                    width="stretch",
                 ):
                     st.session_state[confirm_key] = False
                     st.rerun()
@@ -364,7 +364,7 @@ class NestedEntityDisplay:
                     "Confirmar eliminación",
                     key=f"confirm_bulk_delete_btn_{child_model.__name__}",
                     type="primary",
-                    use_container_width=True,
+                    width="stretch",
                 ):
                     st.session_state[confirm_key] = False
                     
@@ -508,13 +508,13 @@ class NestedEntityDisplay:
             col1, col2 = st.columns(2)
             
             with col1:
-                cancel = st.form_submit_button("Cancelar", use_container_width=True)
+                cancel = st.form_submit_button("Cancelar", width="stretch")
             
             with col2:
                 submit = st.form_submit_button(
                     "Crear",
                     type="primary",
-                    use_container_width=True,
+                    width="stretch",
                 )
             
             if cancel:

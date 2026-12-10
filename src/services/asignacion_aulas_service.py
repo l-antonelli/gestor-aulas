@@ -51,6 +51,7 @@ from src.services.asignacion_aulas_helpers import (
     ValidationResult,
     clasificar_ocupacion,
     texto_sin_causa_iis,
+    texto_no_probados_con_causa,
     compute_compat,
     dentro_del_horario_de_sede,
     compute_simultaneidad_groups,
@@ -1348,25 +1349,17 @@ def _build_details_json(
     from src.services.asignacion_aulas_helpers import (
         compute_heatmap_por_sede,
     )
-    from src.services.grupo_materia_service import (
-        resolver_sedes_admisibles_por_materia,
-    )
+    from src.services.grupo_materia_service import sedes_para_mapa
     from src.database.models import AulaDB as _AulaDB
     from src.database.models import SedeDB as _SedeDB
     from sqlmodel import select as _select
-    # Pre-cargas necesarias para el heatmap por sede. Traducción del
-    # modelo nuevo al viejo formato que espera `compute_heatmap_por_sede`:
-    # DURO con lista no vacía → set (restricción dura). BLANDO o vacía
-    # → None (todas admisibles a nivel dura; la preferencia BLANDO se
-    # refleja en la vista "preferida" del heatmap vía la sede-0).
+    # Mismas sedes admisibles que usó la corrida: con los modos DURO/BLANDO
+    # de ``config`` (BLANDO → cualquier sede) y, para los grupos BLANDO, la
+    # primera sede de la lista blanda como "preferida" (D-093).
     materias_unicas_sede = sorted({h.materia_codigo for h in inputs.horarios})
-    sedes_admis_por_mat: dict[str, set[str] | None] = {}
-    for mc in materias_unicas_sede:
-        sedes_ord, modo = resolver_sedes_admisibles_por_materia(session, mc)
-        if modo == "DURO" and sedes_ord:
-            sedes_admis_por_mat[mc] = set(sedes_ord)
-        else:
-            sedes_admis_por_mat[mc] = None
+    sedes_admis_por_mat, sede_blanda_pref = sedes_para_mapa(
+        session, materias_unicas_sede, dict(config.modos_por_grupo),
+    )
     aulas_db = list(session.exec(_select(_AulaDB)).all())
     aula_sede_id_map: dict[str, str] = {a.id: a.sede_id for a in aulas_db}
     sedes_db = list(session.exec(_select(_SedeDB)).all())
@@ -1374,6 +1367,7 @@ def _build_details_json(
     heatmap_por_sede = compute_heatmap_por_sede(
         inputs.horarios, inputs.aulas, inputs.materia_lab_map,
         sedes_admis_por_mat, aula_sede_id_map, sede_nombre_map,
+        sede_blanda_preferida_por_materia=sede_blanda_pref,
     )
     return {
         "horarios": detalle_horarios,
@@ -1659,11 +1653,11 @@ def persist_run(
                     "infactibilidad (necesitás aplicar los dos "
                     "cambios juntos):\n" + "\n".join(_lineas)
                 )
-        _no_probados = iis.get("no_probados") or []
-        if _no_probados:
-            _iis_resumen += (
-                "\n\n⏱️ **No probado por tiempo** (el diagnóstico se corta "
-                "para no demorar minutos): " + ", ".join(_no_probados) + "."
+        if principal:
+            # Sin causa principal, `texto_sin_causa_iis` ya lista lo no
+            # probado: no se repite.
+            _iis_resumen += texto_no_probados_con_causa(
+                iis.get("no_probados") or [],
             )
         error_message = (
             (error_message + "\n\n" if error_message else "")
@@ -2040,12 +2034,12 @@ def _run_iis_relajacion(
             # registra (antes se ocultaba y el diagnóstico no podía
             # señalar ningún grupo).
             import logging
-            logging.getLogger(__name__).exception("Falló la prueba de relajación de R8")
+            logging.getLogger(__name__).exception("Falló la prueba de relajación de la restricción de sede")
             detalles["R8"] = {
                 "feasible_relajado": False,
                 "es_falso_positivo": False,
                 "explicacion": (
-                    "No se pudo probar la relajación de R8 "
+                    "No se pudo probar la relajación de la restricción de sede "
                     f"({type(exc).__name__}: {exc})."
                 ),
             }
@@ -2136,7 +2130,7 @@ def _run_iis_relajacion(
                         "causa real**: ninguna materia con horas "
                         "de lab declaradas quedó con números "
                         "incoherentes. Cuando el modelo está "
-                        "infactible por falta de aulas (R3), "
+                        "infactible por falta de aulas, "
                         "relajar las horas teoría/lab también "
                         "ayuda al solver, pero como efecto "
                         "secundario, no como causa directa. Si "
@@ -2165,9 +2159,9 @@ def _run_iis_relajacion(
                         "causa real**: todos los horarios sin tipo "
                         "determinado tienen al menos un aula "
                         "compatible (teórica o laboratorio), así "
-                        "que el LP siempre puede decidir un tipo "
+                        "que el asignador siempre puede decidir un tipo "
                         "consistente. Cuando el modelo está "
-                        "infactible por falta de aulas (R3), "
+                        "infactible por falta de aulas, "
                         "permitir que un horario teórico vaya a un "
                         "lab también ayuda al solver, pero como "
                         "efecto secundario, no como causa directa."

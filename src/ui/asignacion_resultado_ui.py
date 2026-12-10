@@ -163,8 +163,14 @@ def _filtrar_diag_virtuales(
     return new_diag
 
 
+# Vistas del mapa de saturación (D-093: la vista Máxima se quitó; el
+# cálculo conserva `demanda_maxima` porque lo usa `tiene_demanda_maxima`).
+VISTAS_MAPA_SATURACION = ("dura", "preferida", "total")
+
+
 def _recompute_heatmap_por_sede_live(
     session: Session, plan_id: str,
+    modos_por_grupo: Optional[dict[str, str]] = None,
 ) -> Optional[dict]:
     """Recomputa el mapa de saturación por sede leyendo horarios frescos
     de la DB (respetando `HorarioDB.virtual` actual y regla jerárquica
@@ -179,6 +185,10 @@ def _recompute_heatmap_por_sede_live(
     inspector de franja: el heatmap y el mensaje "Faltan N aulas" seguirían
     contando el horario aunque ya no cuente. Con este recompute, la vista
     se sincroniza con el estado real de la DB en cada rerun.
+
+    ``modos_por_grupo`` son los modos DURO/BLANDO del formulario (los mismos
+    que usa el chequeo de factibilidad); si se omite, los guardados en cada
+    grupo. Las vistas Dura y Preferida salen de ellos (D-093).
     """
     from src.database.models import (
         ComisionDB as _Com,
@@ -196,9 +206,7 @@ def _recompute_heatmap_por_sede_live(
         compute_heatmap_por_sede,
         compute_heatmap_total_sin_sede,
     )
-    from src.services.grupo_materia_service import (
-        sedes_admisibles_set_por_materia,
-    )
+    from src.services.grupo_materia_service import sedes_para_mapa
     from src.services.resolucion_jerarquica import resolve_virtual
 
     plan = session.get(_Plan, plan_id)
@@ -266,17 +274,18 @@ def _recompute_heatmap_por_sede_live(
     for ml in lab_pairs:
         materia_lab_map.setdefault(ml.materia_codigo, set()).add(ml.aula_id)
 
-    # Sedes admisibles por materia vía Grupo de Materias. Idem LP y
-    # factibilidad: ``ComisionDB.carrera_asignada`` no interviene en
-    # la resolución (quedó como etiqueta visual).
-    sedes_admis_por_mat: dict[str, set[str] | None] = {
-        mc: sedes_admisibles_set_por_materia(session, mc)
-        for mc in materias_codes
-    }
+    # Sedes admisibles por materia vía Grupo de Materias, con los modos
+    # DURO/BLANDO vigentes. Idem LP y factibilidad:
+    # ``ComisionDB.carrera_asignada`` no interviene en la resolución
+    # (quedó como etiqueta visual).
+    sedes_admis_por_mat, sede_blanda_pref = sedes_para_mapa(
+        session, materias_codes, modos_por_grupo,
+    )
 
     heatmap = compute_heatmap_por_sede(
         horario_slots, aulas, materia_lab_map,
         sedes_admis_por_mat, aula_sede_id, sede_nombre,
+        sede_blanda_preferida_por_materia=sede_blanda_pref,
     )
 
     # Enriquecer con "aulas libres" por celda usando el estado actual
@@ -931,6 +940,36 @@ def _render_aulas_libres_por_franja(
         )
 
 
+def oferta_efectiva(categoria: str, oferta: str) -> str:
+    """Oferta de labs que de verdad se aplica: "Sólo compatibles" existe
+    únicamente para la categoría Laboratorios (en Peor caso y Teóricas no
+    cambia nada, hallazgos 4 y 11)."""
+    return oferta if categoria == "laboratorio" else "catalogo"
+
+
+def mostrar_control_oferta(es_saturacion: bool, categoria: str) -> bool:
+    """El control "Oferta de labs" sólo se ofrece donde hace algo."""
+    return es_saturacion and categoria == "laboratorio"
+
+
+def ratio_para_color(demanda: int, ratio: float) -> float:
+    """Ratio con el que se pinta una celda. Un solo horario contra una sola
+    aula (1/1) da 1,00 pero no hay competencia: no es una alarma amarilla
+    (hallazgo 10). Con varios horarios, o con un horario que no cabe, el
+    ratio queda como está."""
+    if 0 < demanda <= 1 and 0 < ratio <= 1.0:
+        return min(ratio, 0.8)
+    return ratio
+
+
+def ratio_de_celda(demanda: int, ratio: float, modo: str) -> float:
+    """Ratio con el que se pinta una celda. La regla del 1/1 sólo vale en
+    Saturación; en Ocupación 1/1 es "ocupado" y se pinta como tal."""
+    if modo == "saturacion":
+        return ratio_para_color(demanda, ratio)
+    return ratio
+
+
 def _mapa_caption(
     *, modo: str, vista: str, categoria: str, oferta: str,
 ) -> str:
@@ -952,23 +991,16 @@ def _mapa_caption(
             "Fuente: configuración del grupo de materias "
             "(**Materias → 📦 Grupos de materias**). "
             "Si demanda > oferta acá, esos horarios no se pueden "
-            "reubicar — **infactibilidad segura** y el LP va a "
-            "romper con seguridad."
+            "reubicar: **infactibilidad segura**, el asignador no "
+            "va a poder resolver."
         ),
         "preferida": (
             "Vista **Preferida**: cuenta los horarios cuya sede "
             "preferida es ésta (primera sede del grupo BLANDO). "
             "Fuente: modo BLANDO en **Materias → 📦 Grupos**. "
-            "Si demanda > oferta acá, el LP va a **desplazar** "
-            "algunos horarios a sedes alternativas — sube el término "
-            "`λ_sede_pref` del objetivo pero puede haber solución."
-        ),
-        "maxima": (
-            "Vista **Máxima**: cuenta cada horario en TODAS las "
-            "sedes donde podría caer (unión dura ∪ blanda ∪ labs "
-            "compatibles). Fuente: mismos grupos. "
-            "Muestra el **margen** que le queda al LP para "
-            "reubicar sin restricciones."
+            "Si demanda > oferta acá, el asignador va a **desplazar** "
+            "algunos horarios a sedes alternativas: sube el costo por "
+            "usar otra sede, pero puede haber solución."
         ),
         "total": (
             "Vista **Total sin sede**: cuenta simultáneos "
@@ -979,13 +1011,13 @@ def _mapa_caption(
         ),
     }.get(vista, "")
     txt_oferta = ""
-    if categoria in ("peor", "laboratorio"):
+    if categoria == "laboratorio":
         if oferta == "compatibles":
             txt_oferta = (
                 " · Oferta de labs = **sólo compatibles** con las "
-                "materias del pool. Detecta pigeonhole (más "
-                "materias que labs) + Hall (subconjunto Hall "
-                "atrapado en un pool chico). ⚠️ marca casos Hall. "
+                "materias de la franja. Detecta si hay más materias "
+                "que laboratorios compatibles, o un grupo de materias "
+                "que se queda sin laboratorio libre (⚠️). "
                 "Fuente: **Aulas → Ver detalle de laboratorio → "
                 "Materias que usan este laboratorio**."
             )
@@ -994,9 +1026,14 @@ def _mapa_caption(
                 " · Oferta de labs = **todo el catálogo** (sin "
                 "filtrar por compatibilidad con materias)."
             )
+    txt_aula = (
+        " · **Cuenta aulas, no plazas**: el sobre-cupo (más inscriptos "
+        "que lugares) se ve en **Sobre-ocupados** y en el detalle por "
+        "horario."
+    )
     return (
         f"{txt_vista}{txt_oferta} · Verde ≤80% · "
-        f"amarillo 80–100% · rojo >100%."
+        f"amarillo 80–100% · rojo >100%.{txt_aula}"
     )
 
 
@@ -1042,9 +1079,7 @@ def _render_heatmap_total_sin_sede(
 
     # Elegir oferta según el sub-control (labs). Para teóricas
     # oferta_compat == oferta.
-    usar_compat = (
-        oferta_sel == "compatibles" and cat_sel in ("peor", "laboratorio")
-    )
+    usar_compat = oferta_efectiva(cat_sel, oferta_sel) == "compatibles"
     demanda = cat_data["demanda"]
     if usar_compat and cat_sel == "laboratorio":
         oferta = cat_data.get("oferta_compat", cat_data["oferta"])
@@ -1096,12 +1131,14 @@ def _render_heatmap_total_sin_sede(
                 mats = hall_materias[si][di]
                 if mats:
                     hall_str = (
-                        "⚠️ Hall: {"
+                        "⚠️ Estas materias comparten laboratorios y no "
+                        "alcanzan: {"
                         + ", ".join(mats)
-                        + "} comparten un pool insuficiente."
+                        + "}."
                     )
             bucket_final = (
-                "saturado (>100%)" if hall_hit else _bucket(r_)
+                "saturado (>100%)" if hall_hit
+                else _bucket(ratio_para_color(d, r_))
             )
             prefix = "⚠️ " if hall_hit else ""
             long_rows.append({
@@ -1123,7 +1160,7 @@ def _render_heatmap_total_sin_sede(
         alt.Tooltip("demanda:Q", title="Horarios simultáneos"),
         alt.Tooltip("oferta:Q", title="Oferta agregada"),
         alt.Tooltip("ratio:Q", title="Ratio", format=".2f"),
-        alt.Tooltip("hall_msg:N", title="Alerta Hall"),
+        alt.Tooltip("hall_msg:N", title="Alerta de laboratorios"),
     ]
 
     n_teo_tot = oferta_total.get("teorica", 0)
@@ -1164,7 +1201,7 @@ def _render_heatmap_total_sin_sede(
             text="etiqueta:N",
         )
     )
-    st.altair_chart(heatmap + text, use_container_width=True)
+    st.altair_chart(heatmap + text, width="stretch")
 
 
 def _render_heatmap_por_sede(
@@ -1208,26 +1245,32 @@ def _render_heatmap_por_sede(
             vista_label = {
                 "dura": "🔒 Dura",
                 "preferida": "🎯 Preferida",
-                "maxima": "📈 Máxima",
                 "total": "🌐 Total sin sede",
             }
             vista_sel = st.radio(
                 "Vista",
-                options=["dura", "preferida", "maxima", "total"],
+                options=list(VISTAS_MAPA_SATURACION),
                 format_func=lambda v: vista_label[v],
                 index=1,
                 horizontal=True,
                 key=f"{key_ns}_heatsede_vista",
                 help=(
+                    "**Dura** y **Total sin sede** son condiciones de "
+                    "factibilidad: en cada franja y tipo de aula, los "
+                    "horarios Dura de una sede no pueden superar sus "
+                    "aulas, y el total no puede superar las aulas de "
+                    "todas las sedes.\n"
                     "**Dura**: horarios cuya única sede admisible "
                     "es ésta. Si `dura > oferta` esa sede es "
                     "infactible.\n"
                     "**Preferida**: horarios cuya sede preferida "
-                    "es ésta (regla lab-first, luego carrera). Es "
-                    "el 'plan feliz'.\n"
-                    "**Máxima**: todo horario que podría caer en "
-                    "esta sede (incluye materias que la admiten "
-                    "aunque prefieran otra).\n"
+                    "es ésta: en un grupo BLANDO, la primera sede de "
+                    "su lista blanda; en los demás, la sede del "
+                    "laboratorio de la materia o, si no tiene, la "
+                    "primera sede de su grupo. Es el 'plan feliz', no "
+                    "una condición de factibilidad: las clases de un "
+                    "grupo BLANDO sin lista blanda no suman en ninguna "
+                    "sede (sólo entran en Total sin sede).\n"
                     "**Total sin sede**: cuenta simultáneos "
                     "ignorando sede. Cota global."
                 ),
@@ -1252,8 +1295,8 @@ def _render_heatmap_por_sede(
         # todas las aulas del tipo son compatibles, así que el modo
         # "compatibles" no cambia nada.
         oferta_sel = "catalogo"
-        muestra_oferta_control = (
-            es_saturacion and cat_sel in ("peor", "laboratorio")
+        muestra_oferta_control = mostrar_control_oferta(
+            es_saturacion, cat_sel,
         )
         if muestra_oferta_control:
             oferta_label = {
@@ -1278,12 +1321,13 @@ def _render_heatmap_por_sede(
                     "(unión). Detecta infactibilidades **estructurales**: "
                     "3 horarios que necesitan lab pero entre las "
                     "materias sólo hay 2 labs compatibles = celda "
-                    "roja. Además marca con ⚠️ los casos Hall — "
-                    "cuando un subconjunto de materias comparte "
-                    "un pool que no alcanza (aunque la unión "
-                    "global cierre)."
+                    "roja. Además marca con ⚠️ cuando un grupo de "
+                    "materias comparte laboratorios que no alcanzan "
+                    "(aunque el total de la franja cierre)."
                 ),
             )
+
+        oferta_sel = oferta_efectiva(cat_sel, oferta_sel)
 
         st.caption(
             _mapa_caption(
@@ -1340,11 +1384,6 @@ def _render_heatmap_por_sede(
                 cat_data.get("demanda_dura", cat_data["demanda"]),
                 cat_data.get("ratio_dura", cat_data["ratio"]),
             )
-        if vista_sel == "maxima":
-            return (
-                cat_data.get("demanda_maxima", cat_data["demanda"]),
-                cat_data.get("ratio_maxima", cat_data["ratio"]),
-            )
         # preferida (default) o modo ocupación: alias `demanda`/`ratio`.
         return cat_data["demanda"], cat_data["ratio"]
 
@@ -1353,16 +1392,11 @@ def _render_heatmap_por_sede(
         `oferta_sel`. Sólo cambia para labs; teóricas son iguales."""
         if oferta_sel == "compatibles":
             return cat_data.get("oferta_compat", cat_data["oferta"])
+        if vista_sel == "dura" and "oferta_dura" in cat_data:
+            # "Peor caso": la categoría que gana en Dura puede ser otra
+            # que la de Preferida, con su propia oferta.
+            return cat_data["oferta_dura"]
         return cat_data["oferta"]
-
-    # Cuando la vista es 'máxima', puede haber sedes con demanda 0 en
-    # preferida pero > 0 en máxima. Ampliamos el set de sedes visibles
-    # para no ocultar información útil.
-    if vista_sel == "maxima":
-        sedes_con_demanda = [
-            s for s in sedes_meta
-            if s.get("tiene_demanda") or s.get("tiene_demanda_maxima")
-        ]
 
     for sede_meta in sedes_con_demanda:
         sede_id = sede_meta["sede_id"]
@@ -1421,8 +1455,11 @@ def _render_heatmap_por_sede(
         max_oferta = 0
         for si in range(len(slots_v)):
             for di in range(len(dias)):
-                if ratio_v[si][di] > max_ratio:
-                    max_ratio = ratio_v[si][di]
+                _r_color = ratio_de_celda(
+                    int(demanda_v[si][di]), ratio_v[si][di], modo,
+                )
+                if _r_color > max_ratio:
+                    max_ratio = _r_color
                     max_demanda = int(demanda_v[si][di])
                     max_oferta = int(oferta_v[si][di])
         if max_ratio > 1.0:
@@ -1431,8 +1468,13 @@ def _render_heatmap_por_sede(
             emoji = "🟡"
         else:
             emoji = "🟢"
-        if max_oferta > 0:
-            resumen = f"peor {max_demanda}/{max_oferta} ({max_ratio:.2f})"
+        if max_oferta > 0 and max_demanda <= 1:
+            resumen = f"peor {max_demanda}/{max_oferta}"
+        elif max_oferta > 0:
+            resumen = (
+                f"peor {max_demanda}/{max_oferta} "
+                f"({max_demanda / max_oferta:.2f})"
+            )
         else:
             resumen = "sin oferta"
         header = (
@@ -1454,14 +1496,17 @@ def _render_heatmap_por_sede(
 
         # Para la vista "peor" traemos también las matrices de teorica
         # y laboratorio para poder enriquecer el tooltip con datos por
-        # categoría. Respetamos la vista (dura/preferida/máxima) elegida.
+        # categoría. Respetamos la vista (dura/preferida) elegida.
         _cat_gan_v = None
         _teo_demanda_v = None
         _teo_oferta_v = None
         _lab_demanda_v = None
         _lab_oferta_v = None
         if cat_sel == "peor":
-            _cat_gan_raw = cat_data.get("cat_ganadora")
+            _cat_gan_raw = cat_data.get(
+                "cat_ganadora_dura" if vista_sel == "dura"
+                else "cat_ganadora"
+            ) or cat_data.get("cat_ganadora")
             if _cat_gan_raw:
                 _cat_gan_v = _cat_gan_raw[i0:i1 + 1]
             _teo = data_all[sede_id].get("teorica", {})
@@ -1511,10 +1556,10 @@ def _render_heatmap_por_sede(
                         mats = hall_materias[si][di]
                         if mats:
                             hall_str = (
-                                "⚠️ Hall: {"
+                                "⚠️ Estas materias comparten "
+                                "laboratorios y no alcanzan: {"
                                 + ", ".join(mats)
-                                + "} comparten un pool de labs "
-                                "insuficiente."
+                                + "}."
                             )
                     if d > 0:
                         abrev = _CAT_ABREV.get(cat_gan, "")
@@ -1549,7 +1594,10 @@ def _render_heatmap_por_sede(
 
                     # Si hay Hall violation, forzamos bucket rojo aunque
                     # el ratio numérico esté por debajo de 1.
-                    bucket_final = _bucket(r_) if not hall_hit else "saturado (>100%)"
+                    bucket_final = (
+                        _bucket(ratio_de_celda(d, r_, modo)) if not hall_hit
+                        else "saturado (>100%)"
+                    )
                     long_rows.append({
                         "slot": slot_label,
                         "dia": dia,
@@ -1608,7 +1656,7 @@ def _render_heatmap_por_sede(
                 alt.Tooltip(
                     "laboratorio_txt:N", title=_cat_desglose_lab,
                 ),
-                alt.Tooltip("hall_msg:N", title="Alerta Hall"),
+                alt.Tooltip("hall_msg:N", title="Alerta de laboratorios"),
                 alt.Tooltip("n_libres:Q", title="N° aulas libres"),
                 alt.Tooltip("aulas_libres:N", title=_libres_lbl),
             ]
@@ -1632,7 +1680,7 @@ def _render_heatmap_por_sede(
                 width="container",
                 height=max(280, len(slots_v) * 22),
             )
-            st.altair_chart(chart, use_container_width=True)
+            st.altair_chart(chart, width="stretch")
 
     if sedes_sin_demanda:
         with st.expander(
@@ -1851,7 +1899,7 @@ def _dialog_editar_horario(
                 st.dataframe(
                     _filas_dest,
                     hide_index=True,
-                    use_container_width=True,
+                    width="stretch",
                 )
 
     if preview is not None:
@@ -1884,7 +1932,7 @@ def _dialog_editar_horario(
                             for d in preview.duplicados_mismo_dia
                         ],
                         hide_index=True,
-                        use_container_width=True,
+                        width="stretch",
                     )
 
             if preview.conflictos_agregados:
@@ -1916,7 +1964,7 @@ def _dialog_editar_horario(
                             ),
                         })
                     st.dataframe(
-                        rows, hide_index=True, use_container_width=True,
+                        rows, hide_index=True, width="stretch",
                     )
 
             if preview.colisiones_aula:
@@ -1947,7 +1995,7 @@ def _dialog_editar_horario(
                     st.dataframe(
                         _rows_col,
                         hide_index=True,
-                        use_container_width=True,
+                        width="stretch",
                     )
                     st.caption(
                         "Después de confirmar el cambio, si tenés dudas "
@@ -2011,7 +2059,7 @@ def _dialog_editar_horario(
             st.button(
                 "Sin cambios",
                 disabled=True,
-                use_container_width=True,
+                width="stretch",
                 key=f"edith_{horario_id}_save_disabled",
             )
         elif not _slot_cambia and _virtual_cambia:
@@ -2019,7 +2067,7 @@ def _dialog_editar_horario(
             if st.button(
                 "✅ Aplicar cambio de virtualidad",
                 type="primary",
-                use_container_width=True,
+                width="stretch",
                 key=f"edith_{horario_id}_save_virtual",
             ):
                 try:
@@ -2038,7 +2086,7 @@ def _dialog_editar_horario(
             st.button(
                 "Confirmar y aplicar",
                 disabled=True,
-                use_container_width=True,
+                width="stretch",
                 key=f"edith_{horario_id}_save_blocked",
             )
         else:
@@ -2052,7 +2100,7 @@ def _dialog_editar_horario(
             if st.button(
                 label,
                 type=btn_type,
-                use_container_width=True,
+                width="stretch",
                 key=f"edith_{horario_id}_save",
             ):
                 try:
@@ -2075,14 +2123,27 @@ def _dialog_editar_horario(
     with col_cancel:
         if st.button(
             "Cancelar",
-            use_container_width=True,
+            width="stretch",
             key=f"edith_{horario_id}_cancel",
         ):
             st.rerun()
 
 
+def sedes_del_inspector(
+    session: Session, materias_codes: list[str],
+    modos_por_grupo: Optional[dict[str, str]] = None,
+) -> tuple[dict[str, Optional[set[str]]], dict[str, str]]:
+    """``(sedes admisibles, sede blanda preferida)`` por materia, con los
+    mismos modos DURO/BLANDO que el mapa (``sedes_para_mapa``): el
+    inspector cuenta lo mismo que la vista Preferida."""
+    from src.services.grupo_materia_service import sedes_para_mapa
+
+    return sedes_para_mapa(session, materias_codes, modos_por_grupo)
+
+
 def _render_inspector_franja(
     heatmap_sede: dict, plan_id: str, key_ns: str,
+    modos_por_grupo: Optional[dict[str, str]] = None,
 ) -> None:
     """Inspector de franja: dado uno o más días + slots, muestra los
     horarios que intersectan en un calendario semanal, coloreados por
@@ -2209,9 +2270,6 @@ def _render_inspector_franja(
         HorarioSlot as _HorarioSlot,
         horarios_que_intersectan_rango,
     )
-    from src.services.grupo_materia_service import (
-        sedes_admisibles_set_por_materia as _sedes_admis,
-    )
     from src.services.plan_generation_service import TimetableBlock
     from src.ui.calendar_render import render_timetable_calendar
     from src.database.crud import get_or_create_config
@@ -2275,9 +2333,9 @@ def _render_inspector_franja(
         ]
 
         # Sedes admisibles por materia.
-        sedes_admis_por_mat: dict[str, set[str] | None] = {
-            mc: _sedes_admis(_s, mc) for mc in materias_codes
-        }
+        sedes_admis_por_mat, sede_blanda_pref = sedes_del_inspector(
+            _s, materias_codes, modos_por_grupo,
+        )
 
         # Lab compatibles por materia.
         lab_pairs = list(_s.exec(_select(_MateriaLabDB)).all())
@@ -2345,6 +2403,7 @@ def _render_inspector_franja(
         dias_seleccionados=sel_dias,
         slots_seleccionados=sel_slots,
         sedes_admisibles_por_materia=sedes_admis_por_mat,
+        sede_blanda_preferida_por_materia=sede_blanda_pref,
         sede_id_inspeccionada=sel_sede_id,
         materia_lab_map=materia_lab_map,
         aula_sede_id=aula_sede_id_map,
@@ -2536,9 +2595,9 @@ def _render_inspector_franja(
             f"fuera de esa franja para descomprimir.\n\n"
             f"📐 **Este número surge de la demanda proyectada** "
             f"según las **reglas y restricciones vigentes** del "
-            f"asignador (R8 sede admisible por carrera, R2 tipo de "
-            f"aula, R5 lab compatible, etc.) — asume que si el LP "
-            f"tuviera que resolver el plan hoy, N horarios no "
+            f"asignador (sedes admisibles por carrera, tipo de "
+            f"aula, laboratorio compatible, etc.): asume que si el "
+            f"asignador tuviera que resolver el plan hoy, N horarios no "
             f"encontrarían aula en esta sede. Es una **guía para "
             f"planificar la asignación automática**, no una "
             f"medición del estado actual de la DB.\n\n"
@@ -3025,15 +3084,15 @@ def _render_diagnostico_infactibilidad(
                     st.dataframe(
                         _rows_rescate,
                         hide_index=True,
-                        use_container_width=True,
+                        width="stretch",
                     )
                     st.caption(
                         "Los cambios se aplican desde el selector "
                         "**🧭 Modo por grupo** del panel del asignador. "
-                        "Con BLANDO, el LP puede usar sedes alternativas "
-                        "de la lista blanda del grupo (pagando el "
-                        "costo *λ sede* por cada horario que se "
-                        "aleje de la preferida)."
+                        "Con BLANDO, el asignador puede usar sedes "
+                        "alternativas de la lista blanda del grupo "
+                        "(con un costo por cada horario que se aleje "
+                        "de la preferida)."
                     )
         else:
             from src.services.asignacion_aulas_helpers import (
@@ -3068,7 +3127,7 @@ def _render_diagnostico_infactibilidad(
                 st.dataframe(
                     _rows_combo,
                     hide_index=True,
-                    use_container_width=True,
+                    width="stretch",
                 )
             else:
                 st.caption(
@@ -3138,6 +3197,135 @@ def _render_diagnostico_infactibilidad(
                     )
 
 
+def render_mapa(
+    session: Session,
+    plan_id: str,
+    key_ns: str = "asig_res",
+    modos_por_grupo: Optional[dict[str, str]] = None,
+    con_ocupacion: bool = True,
+) -> None:
+    """Mapa térmico por sede de un plan, con o sin corrida.
+
+    El mapa de saturación se recalcula en vivo desde los horarios y las
+    aulas, así que no necesita una corrida: sirve para anticipar si el plan
+    entra **antes** de correr el asignador. El modo Ocupación mira las
+    asignaciones vigentes y sólo tiene sentido con una corrida
+    (``con_ocupacion``).
+
+    ``modos_por_grupo``: modos DURO/BLANDO del formulario (ver
+    ``_recompute_heatmap_por_sede_live``). Si el cálculo en vivo no da
+    nada (plan sin horarios presenciales) se avisa: el mapa guardado en una
+    corrida vieja no sirve de respaldo (no tiene las vistas actuales).
+    """
+    heatmap_sede = _recompute_heatmap_por_sede_live(
+        session, plan_id, modos_por_grupo,
+    )
+    if not heatmap_sede:
+        st.info(
+            "El plan no tiene horarios presenciales cargados: no hay "
+            "nada para mostrar en el mapa."
+        )
+        return
+
+    # Este renderer se invoca dentro de un expander de nivel 1, por eso las
+    # sub-secciones NO usan `st.expander` (Streamlit no soporta 3 niveles):
+    # títulos con `st.markdown` y toggles.
+    with st.container(border=True):
+        st.markdown("#### 🔥 Mapa térmico por sede")
+
+        # Selector de modo: Saturación vs Ocupación. Ambos usan la
+        # misma estructura de heatmap, pero cambian de fuente y
+        # significado. Ver `_compute_heatmap_ocupacion_live`.
+        _modo_key = f"{key_ns}_heatmap_modo"
+        _modo_lbl = {
+            "saturacion": (
+                "🎯 Saturación (demanda proyectada por reglas)"
+            ),
+            "ocupacion": "📊 Ocupación (estado actual del plan)",
+        }
+        modo = "saturacion"
+        if con_ocupacion:
+            modo = st.radio(
+                "Modo",
+                options=["saturacion", "ocupacion"],
+                format_func=lambda m: _modo_lbl[m],
+                horizontal=True,
+                key=_modo_key,
+                help=(
+                    "**Saturación**: demanda vs oferta según las "
+                    "reglas vigentes del asignador (sedes admisibles, "
+                    "tipo de aula, laboratorios compatibles). Sirve "
+                    "para planificar la corrida del asignador.\n\n"
+                    "**Ocupación**: aulas usadas vs total según el "
+                    "estado actual del plan. Sirve para ver "
+                    "concretamente cómo está ocupado el plan hoy."
+                ),
+            )
+
+        if modo == "saturacion":
+            _render_heatmap_por_sede(
+                heatmap_sede, key_ns=key_ns, modo="saturacion",
+            )
+
+            # Toggle sólo válido en modo saturación (dice "faltan N
+            # aulas del catálogo" y depende de demanda).
+            _ver_detalle_key = f"{key_ns}_ver_detalle_toggle"
+            if _ver_detalle_key not in st.session_state:
+                st.session_state[_ver_detalle_key] = False
+            mostrar_detalle = st.toggle(
+                "🔍 Ver detalle de una franja",
+                key=_ver_detalle_key,
+                help=(
+                    "Cronograma coloreado por carrera y "
+                    "controles para editar día/hora de los "
+                    "horarios en el rango seleccionado."
+                ),
+            )
+            if mostrar_detalle:
+                with st.container(border=True):
+                    _render_inspector_franja(
+                        heatmap_sede,
+                        plan_id=plan_id,
+                        key_ns=key_ns,
+                        modos_por_grupo=modos_por_grupo,
+                    )
+        else:
+            heatmap_ocup = _compute_heatmap_ocupacion_live(
+                session, plan_id,
+            )
+            if heatmap_ocup is None:
+                st.caption(
+                    "El plan no tiene horarios cargados; nada "
+                    "para mostrar."
+                )
+            else:
+                _render_heatmap_por_sede(
+                    heatmap_ocup, key_ns=key_ns, modo="ocupacion",
+                )
+
+                # Toggle análogo al de saturación, pero para
+                # mostrar aulas efectivamente libres en una
+                # franja según el estado actual de la DB.
+                _libres_key = f"{key_ns}_ver_aulas_libres_toggle"
+                if _libres_key not in st.session_state:
+                    st.session_state[_libres_key] = False
+                mostrar_libres = st.toggle(
+                    "🏛 Ver aulas libres en una franja",
+                    key=_libres_key,
+                    help=(
+                        "Lista qué aulas de la sede no tienen "
+                        "ningún horario asignado durante el "
+                        "rango que elijas. Útil para reasignar "
+                        "manualmente."
+                    ),
+                )
+                if mostrar_libres:
+                    with st.container(border=True):
+                        _render_aulas_libres_por_franja(
+                            heatmap_ocup, key_ns=key_ns,
+                        )
+
+
 def render_resultado(
     session: Session, run: LPRunDB, key_ns: str = "asig_res",
 ) -> None:
@@ -3145,15 +3333,10 @@ def render_resultado(
 
     Si ``run.status != 'optimal'``, muestra el diagnóstico de
     infactibilidad. Si es óptimo, muestra la tabla por horario coloreada
-    y las candidatas a partir comisión.
+    y las candidatas a partir comisión. El mapa térmico se dibuja aparte
+    (``render_mapa``): no depende de la corrida.
     """
     details = json.loads(run.details_json or "{}")
-
-    # Recomputo del heatmap en vivo (respeta cambios post-LP como
-    # marcar un horario virtual desde el inspector).
-    heatmap_sede = _recompute_heatmap_por_sede_live(session, run.plan_cursada_id)
-    if heatmap_sede is None:
-        heatmap_sede = details.get("heatmap_por_sede")
 
     # Diagnóstico: sólo tiene sentido cuando la corrida no fue óptima.
     # En runs `optimal` el asignador encontró solución respetando
@@ -3169,106 +3352,6 @@ def render_resultado(
             session, run.plan_cursada_id,
         )
         diag = _filtrar_diag_virtuales(diag, _virtuales_ahora)
-
-    # ======================================================
-    # Este renderer se invoca dentro del expander "Gestión de
-    # asignaciones", que ya es nivel 1. Por eso las sub-secciones NO
-    # usan `st.expander` (llegaría a 3 niveles: Gestión → sub-sección
-    # → expander por sede, que Streamlit no soporta). En su lugar
-    # usamos títulos con `st.markdown` y toggles.
-    # ======================================================
-    if heatmap_sede:
-        with st.container(border=True):
-            st.markdown("#### 🔥 Mapa térmico por sede")
-
-            # Selector de modo: Saturación vs Ocupación. Ambos usan la
-            # misma estructura de heatmap, pero cambian de fuente y
-            # significado. Ver `_compute_heatmap_ocupacion_live`.
-            _modo_key = f"{key_ns}_heatmap_modo"
-            _modo_lbl = {
-                "saturacion": (
-                    "🎯 Saturación (demanda proyectada por reglas)"
-                ),
-                "ocupacion": "📊 Ocupación (estado actual del plan)",
-            }
-            modo = st.radio(
-                "Modo",
-                options=["saturacion", "ocupacion"],
-                format_func=lambda m: _modo_lbl[m],
-                horizontal=True,
-                key=_modo_key,
-                help=(
-                    "**Saturación**: demanda vs oferta según las "
-                    "reglas vigentes del asignador (R8 sede "
-                    "admisible, R2 tipo, R5 lab). Sirve para "
-                    "planificar la corrida del LP.\n\n"
-                    "**Ocupación**: aulas usadas vs total según el "
-                    "estado actual del plan. Sirve para ver "
-                    "concretamente cómo está ocupado el plan hoy."
-                ),
-            )
-
-            if modo == "saturacion":
-                _render_heatmap_por_sede(
-                    heatmap_sede, key_ns=key_ns, modo="saturacion",
-                )
-
-                # Toggle sólo válido en modo saturación (dice "faltan N
-                # aulas del catálogo" y depende de demanda).
-                _ver_detalle_key = f"{key_ns}_ver_detalle_toggle"
-                if _ver_detalle_key not in st.session_state:
-                    st.session_state[_ver_detalle_key] = False
-                mostrar_detalle = st.toggle(
-                    "🔍 Ver detalle de una franja",
-                    key=_ver_detalle_key,
-                    help=(
-                        "Cronograma coloreado por carrera y "
-                        "controles para editar día/hora de los "
-                        "horarios en el rango seleccionado."
-                    ),
-                )
-                if mostrar_detalle:
-                    with st.container(border=True):
-                        _render_inspector_franja(
-                            heatmap_sede,
-                            plan_id=run.plan_cursada_id,
-                            key_ns=key_ns,
-                        )
-            else:
-                heatmap_ocup = _compute_heatmap_ocupacion_live(
-                    session, run.plan_cursada_id,
-                )
-                if heatmap_ocup is None:
-                    st.caption(
-                        "El plan no tiene horarios cargados; nada "
-                        "para mostrar."
-                    )
-                else:
-                    _render_heatmap_por_sede(
-                        heatmap_ocup, key_ns=key_ns, modo="ocupacion",
-                    )
-
-                    # Toggle análogo al de saturación, pero para
-                    # mostrar aulas efectivamente libres en una
-                    # franja según el estado actual de la DB.
-                    _libres_key = f"{key_ns}_ver_aulas_libres_toggle"
-                    if _libres_key not in st.session_state:
-                        st.session_state[_libres_key] = False
-                    mostrar_libres = st.toggle(
-                        "🏛 Ver aulas libres en una franja",
-                        key=_libres_key,
-                        help=(
-                            "Lista qué aulas de la sede no tienen "
-                            "ningún horario asignado durante el "
-                            "rango que elijas. Útil para reasignar "
-                            "manualmente."
-                        ),
-                    )
-                    if mostrar_libres:
-                        with st.container(border=True):
-                            _render_aulas_libres_por_franja(
-                                heatmap_ocup, key_ns=key_ns,
-                            )
 
     if run.status != "optimal":
         with st.expander("🔍 Diagnóstico", expanded=True):

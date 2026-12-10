@@ -542,7 +542,7 @@ def _render_tab_sedes(session) -> None:
         for s in sedes
     ]
     if rows:
-        st.dataframe(rows, use_container_width=True, hide_index=True)
+        st.dataframe(rows, width="stretch", hide_index=True)
     else:
         st.info("No hay sedes todavía.")
 

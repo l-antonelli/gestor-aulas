@@ -55,6 +55,7 @@ from src.services.plan_generation_service import (
     get_inscriptos_esperados_por_comision,
 )
 from src.services.resolucion_jerarquica import resolve_virtual
+from src.services.tiempo import formatear_hora_local
 
 
 # =============================================================================
@@ -461,8 +462,8 @@ def compute_metricas_calidad(
     if ultimo_run is not None:
         metricas.lp.objetivo = ultimo_run.objective_value
         metricas.lp.tiempo_solve_segundos = ultimo_run.solver_seconds
-        metricas.lp.fecha_ultima_corrida = ultimo_run.run_at.strftime(
-            "%Y-%m-%d %H:%M"
+        metricas.lp.fecha_ultima_corrida = formatear_hora_local(
+            ultimo_run.run_at
         )
         metricas.lp.status_ultima_corrida = ultimo_run.status
         metricas.lp.n_ediciones_manuales_respetadas = (

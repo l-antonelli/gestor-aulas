@@ -174,7 +174,7 @@ def _render_carrera_readonly(session: Session, carrera) -> None:
         if st.button(
             "✏️ Editar",
             key=f"edit_{carrera.codigo}",
-            use_container_width=True,
+            width="stretch",
         ):
             st.session_state["edit_carrera"] = carrera.codigo
             st.rerun()
@@ -182,7 +182,7 @@ def _render_carrera_readonly(session: Session, carrera) -> None:
         if st.button(
             "🗑️ Eliminar",
             key=f"delete_{carrera.codigo}",
-            use_container_width=True,
+            width="stretch",
         ):
             st.session_state["delete_carrera"] = carrera.codigo
             st.rerun()
@@ -246,12 +246,12 @@ def _render_carrera_edit_inline(
             submitted = st.form_submit_button(
                 "💾 Guardar cambios",
                 type="primary",
-                use_container_width=True,
+                width="stretch",
             )
         with col_cancel:
             cancelled = st.form_submit_button(
                 "✕ Cancelar",
-                use_container_width=True,
+                width="stretch",
             )
 
         if cancelled:

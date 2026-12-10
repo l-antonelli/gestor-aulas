@@ -243,7 +243,7 @@ def _dialog_edit_entry():
 
     col1, col2, col3 = st.columns(3)
     with col1:
-        if st.button("Guardar", type="primary", use_container_width=True):
+        if st.button("Guardar", type="primary", width="stretch"):
             # Comparar contra el "baseline" — los valores actualmente
             # en DB. Si el dialog vino de un drag/resize del calendario,
             # `pending["dia"/"hora_*"]` ya tienen los nuevos valores
@@ -285,7 +285,7 @@ def _dialog_edit_entry():
             del st.session_state["_sme_pending_click"]
             st.rerun()
     with col2:
-        if st.button("Eliminar", use_container_width=True):
+        if st.button("Eliminar", width="stretch"):
             _maybe_save_as_copy(_schedule_id, _save_as_copy)
             with next(get_session()) as session:
                 delete_schedule_entry(session, pending["entry_id"])
@@ -297,7 +297,7 @@ def _dialog_edit_entry():
             del st.session_state["_sme_pending_click"]
             st.rerun()
     with col3:
-        if st.button("Cancelar", use_container_width=True):
+        if st.button("Cancelar", width="stretch"):
             st.session_state["_sme_processed_click"] = pending["_key"]
             del st.session_state["_sme_pending_click"]
             st.rerun()
@@ -340,7 +340,7 @@ def _dialog_add_entry():
 
     col1, col2 = st.columns(2)
     with col1:
-        if st.button("Confirmar", type="primary", use_container_width=True):
+        if st.button("Confirmar", type="primary", width="stretch"):
             _com_val = new_comision if new_comision > 0 else None
             _tipo_val = None if new_tipo == "sin determinar" else new_tipo
             _eff_sid = _maybe_save_as_copy(_schedule_id, _save_as_copy)
@@ -366,7 +366,7 @@ def _dialog_add_entry():
             del st.session_state["_sme_pending_select"]
             st.rerun()
     with col2:
-        if st.button("Cancelar", use_container_width=True):
+        if st.button("Cancelar", width="stretch"):
             st.session_state["_sme_processed_select"] = pending["_key"]
             del st.session_state["_sme_pending_select"]
             st.rerun()
@@ -773,7 +773,7 @@ def render_schedule_materia_detail(
             ),
         },
         num_rows="dynamic",
-        use_container_width=True,
+        width="stretch",
         hide_index=True,
         key=f"{_kp}_de",
     )
@@ -888,7 +888,7 @@ def render_schedule_materia_detail(
         })
     st.dataframe(
         pd.DataFrame(summary_rows),
-        use_container_width=True, hide_index=True,
+        width="stretch", hide_index=True,
     )
 
     # --- Save / Discard ---

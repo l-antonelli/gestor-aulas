@@ -491,13 +491,13 @@ class CRUDFormRenderer:
         col1, col2 = st.columns(2)
         
         with col1:
-            if st.button("❌ Cancelar", key=f"{form_key}_cancel", use_container_width=True):
+            if st.button("❌ Cancelar", key=f"{form_key}_cancel", width="stretch"):
                 st.session_state[confirm_key] = False
                 st.info("Operación cancelada")
                 return False
         
         with col2:
-            if st.button("🗑️ Confirmar Eliminación", key=f"{form_key}_confirm", type="primary", use_container_width=True):
+            if st.button("🗑️ Confirmar Eliminación", key=f"{form_key}_confirm", type="primary", width="stretch"):
                 try:
                     # Use cascading deletion if enabled
                     if enable_cascading and session is not None:

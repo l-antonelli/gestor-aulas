@@ -61,5 +61,6 @@ class TestTextoSinCausa:
     def test_con_pruebas_sin_hacer_no_afirma_que_combina(self):
         t = texto_sin_causa_iis(["R8", "R11"])
         assert "combina varias condiciones" not in t
-        assert "R8, R11" in t
+        assert "restricción de sede, sedes consecutivas" in t
+        assert "R8" not in t
         assert "tiempo" in t

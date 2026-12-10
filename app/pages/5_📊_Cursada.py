@@ -353,7 +353,7 @@ def _render_panel_calidad(plan_id: str, key_ns: str) -> None:
                 "Horarios que cayeron en una sede admisible pero no "
                 "preferida — típicamente porque la preferida se "
                 "saturó. Se pueden ver los detalles en el mapa de "
-                "saturación (vista Preferida vs. Máxima)."
+                "saturación (vista Preferida)."
             ),
         )
         if m.cobertura.n_horarios_sin_sede_preferida > 0:
@@ -504,7 +504,7 @@ def _render_panel_calidad(plan_id: str, key_ns: str) -> None:
                             "porcentaje": "% del total",
                         }
                     ),
-                    hide_index=True, use_container_width=True,
+                    hide_index=True, width="stretch",
                 )
         if m.aulas.aulas_ociosas:
             with st.expander(
@@ -520,7 +520,7 @@ def _render_panel_calidad(plan_id: str, key_ns: str) -> None:
                             "capacidad": "Cap.",
                         }
                     )[["Aula", "Sede", "Tipo", "Cap."]],
-                    hide_index=True, use_container_width=True,
+                    hide_index=True, width="stretch",
                 )
 
     # --- Fila 4: LP + traslados ---
@@ -547,8 +547,8 @@ def _render_panel_calidad(plan_id: str, key_ns: str) -> None:
             help=(
                 "Valor de la función objetivo (menor es mejor). "
                 "Sirve para comparar corridas con configuraciones "
-                "distintas: si bajás λ_sede_pref y el objetivo se "
-                "mantiene, la corrida fue más flexible."
+                "distintas: si bajás el peso de preferencia de sede y "
+                "el objetivo se mantiene, la corrida fue más flexible."
             ),
         )
         c3.metric(
@@ -592,7 +592,7 @@ def _render_panel_calidad(plan_id: str, key_ns: str) -> None:
                             "aula_2": "Aula 2",
                         }
                     ),
-                    hide_index=True, use_container_width=True,
+                    hide_index=True, width="stretch",
                 )
 
 
@@ -689,7 +689,7 @@ def _render_acciones_del_plan(
                             for it in preview.a_teorica
                         ],
                         hide_index=True,
-                        use_container_width=True,
+                        width="stretch",
                     )
             if preview.a_laboratorio:
                 with st.expander(
@@ -707,7 +707,7 @@ def _render_acciones_del_plan(
                             for it in preview.a_laboratorio
                         ],
                         hide_index=True,
-                        use_container_width=True,
+                        width="stretch",
                     )
 
             if st.button(

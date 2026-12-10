@@ -168,7 +168,7 @@ class HierarchicalEntityViewer:
                     if st.button(
                         "Ver →",
                         key=f"drill_{root_model.__name__}_{eid}",
-                        use_container_width=True,
+                        width="stretch",
                     ):
                         HierarchicalEntityViewer.handle_drill_down(
                             entity=entity,
@@ -293,7 +293,7 @@ class HierarchicalEntityViewer:
                         if st.button(
                             "Ver →",
                             key=f"drill_{child_model.__name__}_{child_id}_{parent_id}",
-                            use_container_width=True,
+                            width="stretch",
                         ):
                             HierarchicalEntityViewer.handle_drill_down(
                                 entity=child,
@@ -309,7 +309,7 @@ class HierarchicalEntityViewer:
                             if st.button(
                                 "🗑️",
                                 key=f"delete_{child_model.__name__}_{child_id}_{parent_id}",
-                                use_container_width=True,
+                                width="stretch",
                             ):
                                 # Store delete confirmation state
                                 confirm_key = f"confirm_delete_{child_model.__name__}_{child_id}"
@@ -322,7 +322,7 @@ class HierarchicalEntityViewer:
                 if st.button(
                     f"➕ Agregar {child_model.__name__}",
                     key=f"add_{child_model.__name__}_{parent_id}",
-                    use_container_width=True,
+                    width="stretch",
                 ):
                     # Store state to show creation form
                     state_key = f"show_create_{child_model.__name__}_{parent_id}"

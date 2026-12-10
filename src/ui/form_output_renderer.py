@@ -303,7 +303,7 @@ class FormOutputRenderer:
             data.append(row)
         
         # Display as dataframe
-        st.dataframe(data, use_container_width=True)
+        st.dataframe(data, width="stretch")
 
     @staticmethod
     def get_display_data(

@@ -127,7 +127,7 @@ def _dialog_confirm_add():
 
     col1, col2 = st.columns(2)
     with col1:
-        if st.button("Confirmar", type="primary", use_container_width=True):
+        if st.button("Confirmar", type="primary", width="stretch"):
             _com_val = add_comision if add_comision > 0 else None
             with next(get_session()) as session:
                 _com_id = None
@@ -157,7 +157,7 @@ def _dialog_confirm_add():
             del st.session_state["edit_pending_add"]
             st.rerun()
     with col2:
-        if st.button("Cancelar", use_container_width=True):
+        if st.button("Cancelar", width="stretch"):
             st.session_state["_edit_processed_select"] = pending["_key"]
             del st.session_state["edit_pending_add"]
             st.rerun()
@@ -350,7 +350,7 @@ def _dialog_edit_entry():
 
     col1, col2, col3 = st.columns(3)
     with col1:
-        if st.button("Guardar", type="primary", use_container_width=True):
+        if st.button("Guardar", type="primary", width="stretch"):
             cambios = {}
             if new_mat != pending["materia"]:
                 cambios["codigo_materia"] = new_mat
@@ -410,7 +410,7 @@ def _dialog_edit_entry():
             del st.session_state["edit_pending_click"]
             st.rerun()
     with col2:
-        if st.button("Eliminar", use_container_width=True):
+        if st.button("Eliminar", width="stretch"):
             mat_label = materias_map.get(pending["materia"], pending["materia"])
             with next(get_session()) as session:
                 delete_schedule_entry(session, pending["entry_id"])
@@ -423,7 +423,7 @@ def _dialog_edit_entry():
             del st.session_state["edit_pending_click"]
             st.rerun()
     with col3:
-        if st.button("Cancelar", use_container_width=True):
+        if st.button("Cancelar", width="stretch"):
             st.session_state["_edit_processed_click"] = pending["_key"]
             del st.session_state["edit_pending_click"]
             st.rerun()
@@ -1890,7 +1890,7 @@ with tab_cargar:
                                             ),
                                         },
                                         num_rows="dynamic",
-                                        use_container_width=True,
+                                        width="stretch",
                                         hide_index=True,
                                         key=f"cimp_ed_{_shadow_id}_{_mc}_{_ed_fp}",
                                     )
@@ -2917,7 +2917,7 @@ with tab_editar:
                             ),
                         },
                         num_rows="fixed" if edit_readonly else "dynamic",
-                        use_container_width=True,
+                        width="stretch",
                         hide_index=True,
                         on_change=None if edit_readonly else _sm_on_change,
                         key=_sm_de_key,
@@ -2959,7 +2959,7 @@ with tab_editar:
                             )
                             _c1, _c2 = st.columns(2)
                             with _c1:
-                                if st.button("Crear y asignar", type="primary", use_container_width=True):
+                                if st.button("Crear y asignar", type="primary", width="stretch"):
                                     with next(get_session()) as _cses:
                                         _new_com = create_comision_for_schedule(
                                             _cses, sel_edit_id, _sm_sel,
@@ -2983,7 +2983,7 @@ with tab_editar:
                                         st.session_state.pop(_k, None)
                                     st.rerun()
                             with _c2:
-                                if st.button("Cancelar", use_container_width=True):
+                                if st.button("Cancelar", width="stretch"):
                                     st.session_state.pop("_sm_new_com_request", None)
                                     st.rerun()
 
@@ -3088,7 +3088,7 @@ with tab_editar:
                             num_rows="fixed" if edit_readonly else "dynamic",
                             on_change=None if edit_readonly else _com_on_change,
                             key=_com_de_key,
-                            use_container_width=True,
+                            width="stretch",
                             disabled=edit_readonly,
                         )
                         if st.session_state.get("_com_del_warn"):
@@ -3141,7 +3141,7 @@ with tab_editar:
                             st.caption("Resumen por comisión")
                             st.dataframe(
                                 pd.DataFrame(_sm_summary_rows),
-                                use_container_width=True,
+                                width="stretch",
                                 hide_index=True,
                             )
 

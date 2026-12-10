@@ -111,7 +111,7 @@ class BreadcrumbNavigation:
                         f"← {display_text}",
                         key=button_key,
                         help=f"Volver a {item.display_name}",
-                        use_container_width=True,
+                        width="stretch",
                     ):
                         # Navigate to this item
                         BreadcrumbNavigation.pop_to_item(item)

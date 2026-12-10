@@ -275,7 +275,7 @@ def _render_bulk_promover(
                     f"{_materias(n)} (vale para todos los ciclos). No crea "
                     "ni borra dictados de este ciclo."
                 ),
-                use_container_width=True,
+                width="stretch",
             ):
                 st.session_state[confirm_key] = True
                 st.rerun()
@@ -343,7 +343,7 @@ def _render_row_to_create(
             "✅ Crear dictado",
             key=f"btn_create_{ciclo_id}_{item['materia_codigo']}",
             help=f"Crea el dictado de esta materia en {ciclo_id}.",
-            use_container_width=True,
+            width="stretch",
         ):
             with next(get_session()) as _s:
                 with change_context(
@@ -373,7 +373,7 @@ def _render_row_to_create(
                     "los ciclos del otro cuatrimestre."
                 )
             ),
-            use_container_width=True,
+            width="stretch",
         ):
             with next(get_session()) as _s:
                 with change_context(
@@ -413,7 +413,7 @@ def _render_row_to_delete(
                 "el dictado; las clases asociadas quedan sin dictado pero "
                 "no se borran."
             ),
-            use_container_width=True,
+            width="stretch",
         ):
             with next(get_session()) as _s:
                 with change_context(
@@ -451,7 +451,7 @@ def _render_row_keep_skip(
                 "Es una excepción (Recursado dice que no se dicta en este "
                 "cuatrimestre): borrarlo si se creó por error."
             ),
-            use_container_width=True,
+            width="stretch",
         ):
             with next(get_session()) as _s:
                 with change_context(
@@ -474,7 +474,7 @@ def _render_row_keep_skip(
                 "automáticamente y deja de ser una excepción. El dictado de "
                 "este ciclo no cambia."
             ),
-            use_container_width=True,
+            width="stretch",
         ):
             with next(get_session()) as _s:
                 with change_context(

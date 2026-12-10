@@ -232,7 +232,7 @@ with tab_ciclos:
                 "Fin": c.fecha_fin.strftime("%d/%m/%Y"),
                 "Descripción": c.descripcion,
             })
-        st.dataframe(ciclos_data, use_container_width=True, hide_index=True)
+        st.dataframe(ciclos_data, width="stretch", hide_index=True)
         st.caption(f"Total: {len(ciclos_data)} ciclos")
 
         st.divider()
@@ -1121,7 +1121,7 @@ with tab_dictados:
                         })
                     st.dataframe(
                         _rows_pend,
-                        use_container_width=True,
+                        width="stretch",
                         hide_index=True,
                     )
 
@@ -1465,7 +1465,7 @@ with tab_dictados:
                                             "vuelve a aparecer como faltante "
                                             "en el panel de arriba."
                                         ),
-                                        use_container_width=True,
+                                        width="stretch",
                                     ):
                                         with next(get_session()) as _bs:
                                             borrar_dictado_de_ciclo(
@@ -1507,7 +1507,7 @@ with tab_dictados:
                                         "que no se dicta en este cuatrimestre: "
                                         "queda marcado como 🔶 excepción."
                                     ),
-                                    use_container_width=True,
+                                    width="stretch",
                                 ):
                                     from src.services.change_log_service import (
                                         change_context,
@@ -1572,7 +1572,7 @@ with tab_dictados:
                     _fc_b.button(
                         "📂 Abrir", key=f"dict_abrir_{codigo}",
                         on_click=_abrir_una, args=(codigo,),
-                        use_container_width=True,
+                        width="stretch",
                     )
 
             for carrera_cod in sorted(items_by_carrera.keys()):

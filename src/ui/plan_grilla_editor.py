@@ -194,7 +194,7 @@ def _dialog_edit_horario():
             "⚠️ Guardar de todos modos" if _hay_riesgo else "Guardar"
         )
         if st.button(
-            _btn_label, type="primary", use_container_width=True,
+            _btn_label, type="primary", width="stretch",
             disabled=bool(preview_slot and preview_slot.error),
         ):
             cambios: dict = {}
@@ -253,7 +253,7 @@ def _dialog_edit_horario():
             del st.session_state["_pge_pending_click"]
             st.rerun()
     with col2:
-        if st.button("Eliminar", use_container_width=True):
+        if st.button("Eliminar", width="stretch"):
             with next(get_session()) as session:
                 h = session.get(HorarioDB, pending["horario_id"])
                 if h is not None:
@@ -266,7 +266,7 @@ def _dialog_edit_horario():
             del st.session_state["_pge_pending_click"]
             st.rerun()
     with col3:
-        if st.button("Cancelar", use_container_width=True):
+        if st.button("Cancelar", width="stretch"):
             st.session_state["_pge_processed_click"] = pending["_key"]
             del st.session_state["_pge_pending_click"]
             st.rerun()
@@ -328,7 +328,7 @@ def _dialog_add_horario():
 
     col1, col2 = st.columns(2)
     with col1:
-        if st.button("Confirmar", type="primary", use_container_width=True):
+        if st.button("Confirmar", type="primary", width="stretch"):
             tipo_val = None if new_tipo == "sin determinar" else new_tipo
             with next(get_session()) as session:
                 target_com_id = com_options[new_com_lbl]
@@ -362,7 +362,7 @@ def _dialog_add_horario():
             del st.session_state["_pge_pending_select"]
             st.rerun()
     with col2:
-        if st.button("Cancelar", use_container_width=True):
+        if st.button("Cancelar", width="stretch"):
             st.session_state["_pge_processed_select"] = pending["_key"]
             del st.session_state["_pge_pending_select"]
             st.rerun()
@@ -1606,7 +1606,7 @@ def _render_tabla_editable_por_materia(
             ),
         },
         num_rows="dynamic",
-        use_container_width=True,
+        width="stretch",
         hide_index=True,
         on_change=_on_change,
         key=de_key,
@@ -1752,7 +1752,7 @@ def _render_tabla_editable_por_materia(
         num_rows="fixed",  # borrado explicito via delete_rows, creacion desde grid de horarios
         on_change=_com_on_change_pge,
         key=_com_de_key_pge,
-        use_container_width=True,
+        width="stretch",
     )
     if st.session_state.get("_pge_com_del_warn"):
         st.warning(st.session_state.pop("_pge_com_del_warn"))
@@ -1782,5 +1782,5 @@ def _render_tabla_editable_por_materia(
             st.caption("Resumen por comisión")
             st.dataframe(
                 pd.DataFrame(rows_summary),
-                use_container_width=True, hide_index=True,
+                width="stretch", hide_index=True,
             )

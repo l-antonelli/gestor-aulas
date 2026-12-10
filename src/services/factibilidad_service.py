@@ -69,6 +69,32 @@ from src.services.resolucion_jerarquica import resolve_virtual
 
 
 # =============================================================================
+# Nombres en palabras de los códigos de regla
+# =============================================================================
+
+# Los códigos (``R11``, ``compat-hall``) son identificadores internos que usan
+# los tests y la lógica; la pantalla muestra estos nombres (hallazgo 12).
+NOMBRES_REGLA: dict[str, str] = {
+    "R1": "Asignación única",
+    "R2+R3": "Más clases simultáneas que aulas",
+    "R4": "Horas de teoría y laboratorio",
+    "R9": "Ediciones manuales",
+    "R11": "Sedes consecutivas",
+    "R11-camino": "Traslado entre sedes (mismos alumnos)",
+    "R11-camino-cronograma": "Traslado entre sedes (cronograma)",
+    "compat-pigeonhole": "Más horarios que laboratorios compatibles",
+    "compat-hall": "Materias que comparten laboratorios",
+    "input": "Datos del plan",
+}
+
+
+def nombre_regla(codigo: str) -> str:
+    """Nombre en palabras de un ``codigo_regla`` (o el código, si no se
+    conoce)."""
+    return NOMBRES_REGLA.get(codigo, codigo)
+
+
+# =============================================================================
 # Dataclasses de salida
 # =============================================================================
 
@@ -505,7 +531,7 @@ def check_factibilidad_estructural(
                     codigo_regla="compat-hall",
                     severidad="bloqueante",
                     titulo=(
-                        f"Subconjunto Hall · {{"
+                        f"Materias que comparten laboratorios · {{"
                         + ", ".join(f"`{m}`" for m in sub)
                         + f"}} · {dia} {franja}"
                     ),
