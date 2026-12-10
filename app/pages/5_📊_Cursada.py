@@ -1083,6 +1083,7 @@ with tab_planes:
                     _w_acepta_problemas = True
                     if _sel_sched_w in _w_aviso_ids:
                         from src.services.cronograma_validation_service import (
+                            clave_aceptacion_problemas,
                             texto_advertencia_generar_plan,
                         )
                         _w_est = _w_sched_status[_sel_sched_w]
@@ -1096,7 +1097,9 @@ with tab_planes:
                         _w_acepta_problemas = st.checkbox(
                             "Entiendo los problemas y quiero generar el "
                             "plan igual",
-                            key=f"wizard_acepta_problemas_{_sel_sched_w}",
+                            key=clave_aceptacion_problemas(
+                                _sel_sched_w, _w_est["estado"].problemas,
+                            ),
                         )
 
                     _no_validos = [
@@ -1218,18 +1221,11 @@ with tab_planes:
                         key="wizard_cancel",
                         help=(
                             "Borra el plan borrador y todas sus "
-                            "comisiones, horarios y clases. No se "
-                            "puede deshacer."
+                            "comisiones, horarios y clases (te pide "
+                            "confirmar antes)."
                         ),
                     ):
-                        from src.services.plan_generation_service import (
-                            delete_plan_cascade,
-                        )
-                        with next(get_session()) as _ds:
-                            delete_plan_cascade(_ds, _wizard_plan_id)
-                        _wizard_reset()
-                        st.toast("Plan borrador eliminado.")
-                        st.rerun()
+                        st.session_state["wizard_cancel_pendiente"] = True
                 with _bc2:
                     if st.button(
                         "✅ Confirmar y salir del wizard",
@@ -1260,6 +1256,44 @@ with tab_planes:
                         f"(borrador inactivo)</span>",
                         unsafe_allow_html=True,
                     )
+
+                # Cancelar borra el plan: confirmación en dos pasos, igual
+                # que "Eliminar" en la lista de planes (hallazgo 6, D-095).
+                if st.session_state.get("wizard_cancel_pendiente"):
+                    from src.services.plan_generation_service import (
+                        contar_dependientes_plan,
+                        delete_plan_cascade,
+                        texto_que_se_borra_del_plan,
+                    )
+                    with next(get_session()) as _cs:
+                        _cuenta_w = contar_dependientes_plan(
+                            _cs, _wizard_plan_id,
+                        )
+                    st.warning(
+                        texto_que_se_borra_del_plan(
+                            _wizard_plan.nombre, _cuenta_w,
+                        ),
+                        icon="⚠️",
+                    )
+                    _wc_si, _wc_no, _ = st.columns([2, 2, 3])
+                    with _wc_si:
+                        _wc_confirma = st.button(
+                            f"Sí, borrar {_wizard_plan.nombre}",
+                            type="primary", key="wizard_cancel_confirm",
+                        )
+                    with _wc_no:
+                        _wc_sigue = st.button(
+                            "No, seguir editando", key="wizard_cancel_keep",
+                        )
+                    if _wc_sigue:
+                        st.session_state.pop("wizard_cancel_pendiente", None)
+                        st.rerun()
+                    if _wc_confirma:
+                        with next(get_session()) as _ds:
+                            delete_plan_cascade(_ds, _wizard_plan_id)
+                        _wizard_reset()
+                        st.toast("Plan borrador eliminado.")
+                        st.rerun()
 
                 st.caption(
                     "💡 Editá comisiones, horarios, tipo de clase, "

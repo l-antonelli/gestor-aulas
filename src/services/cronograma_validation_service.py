@@ -1128,6 +1128,14 @@ def texto_advertencia_generar_plan(nombre: str, problemas: list[str]) -> str:
     )
 
 
+def clave_aceptacion_problemas(schedule_id: str, problemas: list[str]) -> str:
+    """Clave de la casilla "Entiendo los problemas": cambia si el cronograma o
+    su lista de problemas cambian, así una validación nueva hay que volver a
+    aceptarla."""
+    huella = hashlib.sha1("\n".join(problemas).encode("utf-8")).hexdigest()[:10]
+    return f"wizard_acepta_problemas_{schedule_id}_{huella}"
+
+
 def esta_listo_para_plan(
     session: Session, schedule_id: str, ciclo_id: Optional[str] = None,
 ) -> bool:

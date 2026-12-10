@@ -211,3 +211,14 @@ class TestOcupacionDeUnaCorridaVieja:
         run = self._run([], sobre=3, sub=4)
         run.details_json = "{}"
         assert ocupacion_de_la_corrida(run) == (3, 4)
+
+
+def test_el_texto_de_fuera_de_sede_no_dice_que_la_preferida_es_solo_blanda():
+    """La sede preferida sale del laboratorio o del grupo (DURO o BLANDO):
+    el panel no puede decir que es "de su grupo (modo BLANDO)" (hallazgo 9)."""
+    from pathlib import Path
+    fuente = (
+        Path(__file__).resolve().parents[1] / "src" / "ui" / "aula_cronograma_view.py"
+    ).read_text(encoding="utf-8")
+    assert "de la preferida de su grupo (modo BLANDO)" not in fuente
+    assert "su laboratorio" in fuente

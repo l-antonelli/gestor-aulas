@@ -133,6 +133,18 @@ def _delete_ciclo_cascade(session: Session, ciclo_id: str) -> None:
     schedules_todos = list(session.exec(
         select(ScheduleDB).where(ScheduleDB.ciclo_id == ciclo_id)
     ).all())
+    # Las validaciones apuntan al ciclo y al cronograma: se borran primero,
+    # si quedaran la base tendría claves foráneas rotas (hallazgo 7, D-095).
+    from src.database.models import ScheduleValidationDB
+    _ids_scheds = [s_.id for s_ in schedules_todos]
+    for v in session.exec(
+        select(ScheduleValidationDB).where(
+            (ScheduleValidationDB.ciclo_id == ciclo_id)
+            | (ScheduleValidationDB.schedule_id.in_(_ids_scheds))  # type: ignore[attr-defined]
+        )
+    ).all():
+        session.delete(v)
+    session.flush()
     shadows_del_ciclo = [s for s in schedules_todos if s.es_shadow_import]
     schedules_reales = [s for s in schedules_todos if not s.es_shadow_import]
 
@@ -161,18 +173,10 @@ def _delete_ciclo_cascade(session: Session, ciclo_id: str) -> None:
             session.delete(sh)
         session.flush()
 
-    # 2.c) Schedules reales: entries + conflictos ignorados -> schedule.
+    # 2.c) Schedules reales: entries + comisiones plantilla + conflictos
+    # ignorados (mismo helper que los shadows) -> schedule.
     for sched in schedules_reales:
-        entries = session.exec(
-            select(ScheduleEntryDB).where(ScheduleEntryDB.schedule_id == sched.id)
-        ).all()
-        for e in entries:
-            session.delete(e)
-        for f in session.exec(
-            select(ScheduleIgnoredConflictDB)
-            .where(ScheduleIgnoredConflictDB.schedule_id == sched.id)
-        ).all():
-            session.delete(f)
+        _borrar_shadow_datos(session, sched.id)
         session.delete(sched)
 
     # 3. Dictado-ciclo links (no borra los dictados, solo el link)
