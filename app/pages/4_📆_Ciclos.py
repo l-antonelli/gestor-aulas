@@ -42,8 +42,15 @@ from src.ui.dictado_etiquetas import (
     virt_label,
     virt_valor,
 )
+from src.ui.carreras_visibles import (
+    COMUNES,
+    agregar_elegida,
+    carreras_a_dibujar,
+    carreras_con_pendientes,
+)
 from src.ui.estado_widget import reconciliar_widget
-from src.ui.expander_estado import actualizar_abiertos, esta_abierto
+
+CLAVE_MOSTRAR = "dict_mostrar"
 
 init_db()
 
@@ -906,33 +913,75 @@ with tab_dictados:
                         ),
                     )
 
-            # Botones para abrir / cerrar todas las secciones.
+            # =========================================================
+            # Qué carreras se dibujan (R5-06, D-094)
+            # =========================================================
+            #
+            # Streamlit dibuja el contenido de un expander aunque esté
+            # cerrado: con todas las carreras eran ≈940 selectores en cada
+            # cambio de ciclo. El cuerpo de una carrera sólo se dibuja si
+            # está en este selector (por defecto ninguna) o si tiene
+            # cambios sin guardar. Las demás son una fila con su resumen y
+            # un botón "Abrir".
+            _opciones_mostrar = [
+                *sorted(items_by_carrera.keys()),
+                *([COMUNES] if items_comunes_by_mat else []),
+            ]
+            # Una acción que termina en `st.rerun()` antes de dibujar el
+            # selector hace que Streamlit descarte su valor: la elección se
+            # guarda también en una clave que no es de un widget.
+            if st.session_state.get("_dict_mostrar_ciclo") != sel_ciclo_dict:
+                st.session_state["_dict_mostrar_ciclo"] = sel_ciclo_dict
+                st.session_state[CLAVE_MOSTRAR] = []
+            elif CLAVE_MOSTRAR not in st.session_state:
+                st.session_state[CLAVE_MOSTRAR] = list(
+                    st.session_state.get("_dict_mostrar_valor", []),
+                )
+            st.session_state[CLAVE_MOSTRAR] = [
+                c for c in st.session_state[CLAVE_MOSTRAR]
+                if c in _opciones_mostrar
+            ]
+
+            def _abrir_una(codigo: str) -> None:
+                st.session_state[CLAVE_MOSTRAR] = agregar_elegida(
+                    st.session_state.get(CLAVE_MOSTRAR, []), codigo,
+                )
+
+            def _abrir_todas() -> None:
+                st.session_state[CLAVE_MOSTRAR] = list(_opciones_mostrar)
+
+            def _cerrar_todas() -> None:
+                st.session_state[CLAVE_MOSTRAR] = []
+
             _bc1, _bc2, _bc3 = st.columns([1, 1, 4])
             with _bc1:
-                if st.button(
+                st.button(
                     "📖 Abrir todas", key="dict_open_all",
-                ):
-                    st.session_state["dict_force_open"] = True
-                    st.rerun()
+                    on_click=_abrir_todas,
+                )
             with _bc2:
-                if st.button(
+                st.button(
                     "📕 Cerrar todas", key="dict_close_all",
-                ):
-                    st.session_state["dict_force_open"] = False
-                    st.rerun()
-            _force_state = st.session_state.get("dict_force_open")
-            # Un expander no tiene `key`: si cambia su título (cada acción
-            # cambia los contadores) vuelve cerrado. `actualizar_abiertos`
-            # lo deja abierto cuando el título cambia por una acción, no por
-            # cambiar el ciclo, los filtros o "abrir/cerrar todas".
-            _firma_exp = (
-                sel_ciclo_dict, _q, tuple(_estado), tuple(_modal),
-                tuple(_anios_sel), tuple(_cuatris_sel), _opt_filt,
-                _force_state,
-            )
-            _exp_estado: dict = st.session_state.setdefault(
-                "_ciclos_expanders", {},
-            )
+                    on_click=_cerrar_todas,
+                )
+            with _bc3:
+                _elegidas = st.multiselect(
+                    "Carreras a mostrar",
+                    options=_opciones_mostrar,
+                    format_func=lambda c: (
+                        "🔗 Comunes" if c == COMUNES
+                        else f"🎓 {c} · {carrera_nombres.get(c, c)}"
+                    ),
+                    key=CLAVE_MOSTRAR,
+                    placeholder="Elegí las carreras que querés ver",
+                    help=(
+                        "Sólo se dibujan las carreras elegidas: así la "
+                        "pantalla carga rápido. Las demás quedan como una "
+                        "fila con su resumen. Una carrera con cambios sin "
+                        "guardar se queda a la vista."
+                    ),
+                )
+            st.session_state["_dict_mostrar_valor"] = list(_elegidas)
 
             # =========================================================
             # Detección de cambios pendientes (batch)
@@ -1503,19 +1552,24 @@ with tab_dictados:
                 ]
                 return f"🔗 Comunes — {_resumen_titulo(_filt)}"
 
-            # Pre-pasada: todos los títulos de esta pasada, para saber cuál
-            # cambió (una acción en ese expander: queda abierto) o cuáles
-            # (acción masiva: no se abre ninguno).
-            _titulos_exp = {c: _titulo_carrera(c) for c in items_by_carrera}
-            if items_comunes_by_mat:
-                _com_sel = st.session_state.get("dict_com_carreras_filt")
-                if _com_sel is None:
-                    _com_sel = {
-                        cc for it in items_comunes_by_mat.values()
-                        for cc in it["carreras"]
-                    }
-                _titulos_exp["comunes"] = _titulo_comunes(set(_com_sel))
-            actualizar_abiertos(_exp_estado, _firma_exp, _titulos_exp)
+            # Carreras que se dibujan: las elegidas y las que tienen
+            # cambios sin guardar (si no se dibujaran, Streamlit tiraría
+            # el valor de sus selectores y el cambio se perdería).
+            _dibujar = carreras_a_dibujar(
+                _elegidas,
+                carreras_con_pendientes(p["key"] for p in _pendientes),
+            )
+
+            def _fila_cerrada(titulo: str, codigo: str) -> None:
+                """Una carrera sin dibujar: su resumen y un botón Abrir."""
+                with st.container(border=True):
+                    _fc_t, _fc_b = st.columns([5, 1], vertical_alignment="center")
+                    _fc_t.markdown(f"**{titulo}**")
+                    _fc_b.button(
+                        "📂 Abrir", key=f"dict_abrir_{codigo}",
+                        on_click=_abrir_una, args=(codigo,),
+                        use_container_width=True,
+                    )
 
             for carrera_cod in sorted(items_by_carrera.keys()):
                 carrera_nombre = carrera_nombres.get(carrera_cod, carrera_cod)
@@ -1524,10 +1578,10 @@ with tab_dictados:
                 items_filt = [it for it in items if _matches(it)]
                 _hdr = _titulo_carrera(carrera_cod)
 
-                _expanded = bool(_force_state) or esta_abierto(
-                    _exp_estado, carrera_cod,
-                )
-                with st.expander(_hdr, expanded=_expanded):
+                if carrera_cod not in _dibujar:
+                    _fila_cerrada(_hdr, carrera_cod)
+                    continue
+                with st.expander(_hdr, expanded=True):
                     # =================================================
                     # Configuración de la carrera (editable inline)
                     # =================================================
@@ -1690,22 +1744,25 @@ with tab_dictados:
                     cc for it in _items_comunes
                     for cc in it["carreras"]
                 })
-                _carreras_de_comunes_filt = st.multiselect(
-                    "Filtrar comunes por carrera (lógica O — pertenece a "
-                    "cualquiera de las elegidas)",
-                    options=_all_carreras_de_comunes,
-                    default=_all_carreras_de_comunes,
-                    format_func=lambda cc: (
-                        f"{cc} — {carrera_nombres.get(cc, cc)}"
-                    ),
-                    key="dict_com_carreras_filt",
-                    help=(
-                        "Sólo muestra materias comunes que pertenecen "
-                        "al menos a una de las carreras seleccionadas. "
-                        "Combinable con los demás filtros de arriba."
-                    ),
-                )
-                _carr_filt_set = set(_carreras_de_comunes_filt)
+                if COMUNES in _dibujar:
+                    _carreras_de_comunes_filt = st.multiselect(
+                        "Filtrar comunes por carrera (lógica O — pertenece a "
+                        "cualquiera de las elegidas)",
+                        options=_all_carreras_de_comunes,
+                        default=_all_carreras_de_comunes,
+                        format_func=lambda cc: (
+                            f"{cc} — {carrera_nombres.get(cc, cc)}"
+                        ),
+                        key="dict_com_carreras_filt",
+                        help=(
+                            "Sólo muestra materias comunes que pertenecen "
+                            "al menos a una de las carreras seleccionadas. "
+                            "Combinable con los demás filtros de arriba."
+                        ),
+                    )
+                    _carr_filt_set = set(_carreras_de_comunes_filt)
+                else:
+                    _carr_filt_set = set(_all_carreras_de_comunes)
 
                 # Aplicamos los filtros generales + el de carrera específico.
                 _items_comunes_filt = [
@@ -1721,74 +1778,73 @@ with tab_dictados:
                     1 for it in _items_comunes_filt if it["pe"].optativa
                 )
                 _hdr_com = _titulo_comunes(_carr_filt_set)
-                _expanded_com = bool(_force_state) or esta_abierto(
-                    _exp_estado, "comunes",
-                )
-
-                with st.expander(_hdr_com, expanded=_expanded_com):
-                    st.caption(
-                        "Materias compartidas entre dos o más carreras "
-                        "del ciclo. Al ser un único `DictadoDB` por "
-                        "materia, los toggles aquí afectan a todas las "
-                        "carreras donde la materia aparece. "
-                        f"Total sin filtrar: {len(_items_comunes)} "
-                        f"materia(s) · obligatorias: {_n_obl} · "
-                        f"optativas: {_n_opt}."
-                    )
-
-                    if not _items_comunes_filt:
+                if COMUNES not in _dibujar:
+                    _fila_cerrada(_hdr_com, COMUNES)
+                else:
+                    with st.expander(_hdr_com, expanded=True):
                         st.caption(
-                            "No hay materias comunes que cumplan los filtros."
+                            "Materias compartidas entre dos o más carreras "
+                            "del ciclo. Al ser un único `DictadoDB` por "
+                            "materia, los toggles aquí afectan a todas las "
+                            "carreras donde la materia aparece. "
+                            f"Total sin filtrar: {len(_items_comunes)} "
+                            f"materia(s) · obligatorias: {_n_obl} · "
+                            f"optativas: {_n_opt}."
                         )
-                    else:
-                        # Split obligatorias / optativas
-                        _obl = [
-                            it for it in _items_comunes_filt
-                            if not it["pe"].optativa
-                        ]
-                        _opt = [
-                            it for it in _items_comunes_filt
-                            if it["pe"].optativa
-                        ]
 
-                        if _obl:
-                            _obl.sort(key=lambda it: (
-                                it["pe"].anio_plan or 99,
-                                it["pe"].cuatrimestre_plan or "",
-                                it["materia"].codigo,
-                            ))
-                            with st.expander(
-                                f"📘 Obligatorias ({len(_obl)})",
-                                expanded=True,
-                            ):
-                                for it in _obl:
-                                    _render_item(
-                                        it,
-                                        carrera_cod=it["carreras"][0],
-                                        key_ns="com",
-                                        carreras_label=(
-                                            ", ".join(it["carreras"])
-                                        ),
-                                    )
+                        if not _items_comunes_filt:
+                            st.caption(
+                                "No hay materias comunes que cumplan los filtros."
+                            )
+                        else:
+                            # Split obligatorias / optativas
+                            _obl = [
+                                it for it in _items_comunes_filt
+                                if not it["pe"].optativa
+                            ]
+                            _opt = [
+                                it for it in _items_comunes_filt
+                                if it["pe"].optativa
+                            ]
 
-                        if _opt:
-                            _opt.sort(key=lambda it: (
-                                it["pe"].anio_plan or 99,
-                                it["materia"].codigo,
-                            ))
-                            with st.expander(
-                                f"📗 Optativas ({len(_opt)})",
-                                expanded=not _obl,
-                            ):
-                                for it in _opt:
-                                    _render_item(
-                                        it,
-                                        carrera_cod=it["carreras"][0],
-                                        key_ns="com",
-                                        carreras_label=(
-                                            ", ".join(it["carreras"])
-                                        ),
-                                    )
+                            if _obl:
+                                _obl.sort(key=lambda it: (
+                                    it["pe"].anio_plan or 99,
+                                    it["pe"].cuatrimestre_plan or "",
+                                    it["materia"].codigo,
+                                ))
+                                with st.expander(
+                                    f"📘 Obligatorias ({len(_obl)})",
+                                    expanded=True,
+                                ):
+                                    for it in _obl:
+                                        _render_item(
+                                            it,
+                                            carrera_cod=it["carreras"][0],
+                                            key_ns="com",
+                                            carreras_label=(
+                                                ", ".join(it["carreras"])
+                                            ),
+                                        )
+
+                            if _opt:
+                                _opt.sort(key=lambda it: (
+                                    it["pe"].anio_plan or 99,
+                                    it["materia"].codigo,
+                                ))
+                                with st.expander(
+                                    f"📗 Optativas ({len(_opt)})",
+                                    expanded=not _obl,
+                                ):
+                                    for it in _opt:
+                                        _render_item(
+                                            it,
+                                            carrera_cod=it["carreras"][0],
+                                            key_ns="com",
+                                            carreras_label=(
+                                                ", ".join(it["carreras"])
+                                            ),
+                                        )
 
             # Nota: ya no hay batch save. Los toggles Activo/Virtual
             # se persisten on-change. El toggle Activo además registra
