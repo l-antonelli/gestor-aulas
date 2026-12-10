@@ -1347,25 +1347,17 @@ def _build_details_json(
     from src.services.asignacion_aulas_helpers import (
         compute_heatmap_por_sede,
     )
-    from src.services.grupo_materia_service import (
-        resolver_sedes_admisibles_por_materia,
-    )
+    from src.services.grupo_materia_service import sedes_para_mapa
     from src.database.models import AulaDB as _AulaDB
     from src.database.models import SedeDB as _SedeDB
     from sqlmodel import select as _select
-    # Pre-cargas necesarias para el heatmap por sede. Traducción del
-    # modelo nuevo al viejo formato que espera `compute_heatmap_por_sede`:
-    # DURO con lista no vacía → set (restricción dura). BLANDO o vacía
-    # → None (todas admisibles a nivel dura; la preferencia BLANDO se
-    # refleja en la vista "preferida" del heatmap vía la sede-0).
+    # Mismas sedes admisibles que usó la corrida: con los modos DURO/BLANDO
+    # de ``config`` (BLANDO → cualquier sede) y, para los grupos BLANDO, la
+    # primera sede de la lista blanda como "preferida" (D-093).
     materias_unicas_sede = sorted({h.materia_codigo for h in inputs.horarios})
-    sedes_admis_por_mat: dict[str, set[str] | None] = {}
-    for mc in materias_unicas_sede:
-        sedes_ord, modo = resolver_sedes_admisibles_por_materia(session, mc)
-        if modo == "DURO" and sedes_ord:
-            sedes_admis_por_mat[mc] = set(sedes_ord)
-        else:
-            sedes_admis_por_mat[mc] = None
+    sedes_admis_por_mat, sede_blanda_pref = sedes_para_mapa(
+        session, materias_unicas_sede, dict(config.modos_por_grupo),
+    )
     aulas_db = list(session.exec(_select(_AulaDB)).all())
     aula_sede_id_map: dict[str, str] = {a.id: a.sede_id for a in aulas_db}
     sedes_db = list(session.exec(_select(_SedeDB)).all())
@@ -1373,6 +1365,7 @@ def _build_details_json(
     heatmap_por_sede = compute_heatmap_por_sede(
         inputs.horarios, inputs.aulas, inputs.materia_lab_map,
         sedes_admis_por_mat, aula_sede_id_map, sede_nombre_map,
+        sede_blanda_preferida_por_materia=sede_blanda_pref,
     )
     return {
         "horarios": detalle_horarios,

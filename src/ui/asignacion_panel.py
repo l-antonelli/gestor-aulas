@@ -1889,7 +1889,12 @@ def render_panel(session: Session, plan_id: str, key_ns: str = "asig") -> None:
         if latest is not None:
             st.markdown("---")
             from src.ui.asignacion_resultado_ui import render_resultado
-            render_resultado(session, latest, key_ns=f"{key_ns}_res")
+            render_resultado(
+                session, latest, key_ns=f"{key_ns}_res",
+                modos_por_grupo=_modos_efectivos(
+                    session, key_ns, st.session_state,
+                ),
+            )
         else:
             st.info(
                 "Todavía no se ejecutó ninguna asignación para este "

@@ -1105,6 +1105,7 @@ def compute_heatmap_por_sede(
     aula_sede_id: dict[str, str],
     sede_nombre: dict[str, str],
     *,
+    sede_blanda_preferida_por_materia: dict[str, str] | None = None,
     granularidad_minutos: int = 15,
     hora_inicio: int = 7,
     hora_fin: int = 23,
@@ -1133,6 +1134,11 @@ def compute_heatmap_por_sede(
             dict o el valor es None, se asume que admite todas las sedes.
         aula_sede_id: mapping aula_id → sede_id.
         sede_nombre: mapping sede_id → nombre legible.
+        sede_blanda_preferida_por_materia: para las materias de un grupo
+            en modo BLANDO, la primera sede de la lista blanda. La vista
+            Preferida cuenta sus teóricas ahí (y no en la sede del lab ni
+            en la primera admisible). Las materias que no figuran siguen
+            la regla de ``sede_preferida_para_horario``.
         granularidad_minutos, hora_inicio, hora_fin: idem otros heatmaps.
 
     Returns:
@@ -1262,6 +1268,9 @@ def compute_heatmap_por_sede(
         )
         for mc in materias_unicas
     }
+    for mc, sede_blanda in (sede_blanda_preferida_por_materia or {}).items():
+        if mc in sede_pref_por_materia:
+            sede_pref_por_materia[mc] = sede_blanda
 
     # Para cada celda × sede, agrupar horarios por categoría, con 3
     # contadores paralelos (Fase 3.5):

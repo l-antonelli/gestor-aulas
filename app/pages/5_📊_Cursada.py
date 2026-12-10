@@ -353,7 +353,7 @@ def _render_panel_calidad(plan_id: str, key_ns: str) -> None:
                 "Horarios que cayeron en una sede admisible pero no "
                 "preferida — típicamente porque la preferida se "
                 "saturó. Se pueden ver los detalles en el mapa de "
-                "saturación (vista Preferida vs. Máxima)."
+                "saturación (vista Preferida)."
             ),
         )
         if m.cobertura.n_horarios_sin_sede_preferida > 0:

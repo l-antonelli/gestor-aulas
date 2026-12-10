@@ -163,8 +163,14 @@ def _filtrar_diag_virtuales(
     return new_diag
 
 
+# Vistas del mapa de saturación (D-093: la vista Máxima se quitó; el
+# cálculo conserva `demanda_maxima` porque lo usa `tiene_demanda_maxima`).
+VISTAS_MAPA_SATURACION = ("dura", "preferida", "total")
+
+
 def _recompute_heatmap_por_sede_live(
     session: Session, plan_id: str,
+    modos_por_grupo: Optional[dict[str, str]] = None,
 ) -> Optional[dict]:
     """Recomputa el mapa de saturación por sede leyendo horarios frescos
     de la DB (respetando `HorarioDB.virtual` actual y regla jerárquica
@@ -179,6 +185,10 @@ def _recompute_heatmap_por_sede_live(
     inspector de franja: el heatmap y el mensaje "Faltan N aulas" seguirían
     contando el horario aunque ya no cuente. Con este recompute, la vista
     se sincroniza con el estado real de la DB en cada rerun.
+
+    ``modos_por_grupo`` son los modos DURO/BLANDO del formulario (los mismos
+    que usa el chequeo de factibilidad); si se omite, los guardados en cada
+    grupo. Las vistas Dura y Preferida salen de ellos (D-093).
     """
     from src.database.models import (
         ComisionDB as _Com,
@@ -196,9 +206,7 @@ def _recompute_heatmap_por_sede_live(
         compute_heatmap_por_sede,
         compute_heatmap_total_sin_sede,
     )
-    from src.services.grupo_materia_service import (
-        sedes_admisibles_set_por_materia,
-    )
+    from src.services.grupo_materia_service import sedes_para_mapa
     from src.services.resolucion_jerarquica import resolve_virtual
 
     plan = session.get(_Plan, plan_id)
@@ -266,17 +274,18 @@ def _recompute_heatmap_por_sede_live(
     for ml in lab_pairs:
         materia_lab_map.setdefault(ml.materia_codigo, set()).add(ml.aula_id)
 
-    # Sedes admisibles por materia vía Grupo de Materias. Idem LP y
-    # factibilidad: ``ComisionDB.carrera_asignada`` no interviene en
-    # la resolución (quedó como etiqueta visual).
-    sedes_admis_por_mat: dict[str, set[str] | None] = {
-        mc: sedes_admisibles_set_por_materia(session, mc)
-        for mc in materias_codes
-    }
+    # Sedes admisibles por materia vía Grupo de Materias, con los modos
+    # DURO/BLANDO vigentes. Idem LP y factibilidad:
+    # ``ComisionDB.carrera_asignada`` no interviene en la resolución
+    # (quedó como etiqueta visual).
+    sedes_admis_por_mat, sede_blanda_pref = sedes_para_mapa(
+        session, materias_codes, modos_por_grupo,
+    )
 
     heatmap = compute_heatmap_por_sede(
         horario_slots, aulas, materia_lab_map,
         sedes_admis_por_mat, aula_sede_id, sede_nombre,
+        sede_blanda_preferida_por_materia=sede_blanda_pref,
     )
 
     # Enriquecer con "aulas libres" por celda usando el estado actual
@@ -963,13 +972,6 @@ def _mapa_caption(
             "algunos horarios a sedes alternativas — sube el término "
             "`λ_sede_pref` del objetivo pero puede haber solución."
         ),
-        "maxima": (
-            "Vista **Máxima**: cuenta cada horario en TODAS las "
-            "sedes donde podría caer (unión dura ∪ blanda ∪ labs "
-            "compatibles). Fuente: mismos grupos. "
-            "Muestra el **margen** que le queda al LP para "
-            "reubicar sin restricciones."
-        ),
         "total": (
             "Vista **Total sin sede**: cuenta simultáneos "
             "ignorando qué sede podría recibirlos. Fuente: horarios "
@@ -1208,12 +1210,11 @@ def _render_heatmap_por_sede(
             vista_label = {
                 "dura": "🔒 Dura",
                 "preferida": "🎯 Preferida",
-                "maxima": "📈 Máxima",
                 "total": "🌐 Total sin sede",
             }
             vista_sel = st.radio(
                 "Vista",
-                options=["dura", "preferida", "maxima", "total"],
+                options=list(VISTAS_MAPA_SATURACION),
                 format_func=lambda v: vista_label[v],
                 index=1,
                 horizontal=True,
@@ -1225,9 +1226,6 @@ def _render_heatmap_por_sede(
                     "**Preferida**: horarios cuya sede preferida "
                     "es ésta (regla lab-first, luego carrera). Es "
                     "el 'plan feliz'.\n"
-                    "**Máxima**: todo horario que podría caer en "
-                    "esta sede (incluye materias que la admiten "
-                    "aunque prefieran otra).\n"
                     "**Total sin sede**: cuenta simultáneos "
                     "ignorando sede. Cota global."
                 ),
@@ -1340,11 +1338,6 @@ def _render_heatmap_por_sede(
                 cat_data.get("demanda_dura", cat_data["demanda"]),
                 cat_data.get("ratio_dura", cat_data["ratio"]),
             )
-        if vista_sel == "maxima":
-            return (
-                cat_data.get("demanda_maxima", cat_data["demanda"]),
-                cat_data.get("ratio_maxima", cat_data["ratio"]),
-            )
         # preferida (default) o modo ocupación: alias `demanda`/`ratio`.
         return cat_data["demanda"], cat_data["ratio"]
 
@@ -1354,15 +1347,6 @@ def _render_heatmap_por_sede(
         if oferta_sel == "compatibles":
             return cat_data.get("oferta_compat", cat_data["oferta"])
         return cat_data["oferta"]
-
-    # Cuando la vista es 'máxima', puede haber sedes con demanda 0 en
-    # preferida pero > 0 en máxima. Ampliamos el set de sedes visibles
-    # para no ocultar información útil.
-    if vista_sel == "maxima":
-        sedes_con_demanda = [
-            s for s in sedes_meta
-            if s.get("tiene_demanda") or s.get("tiene_demanda_maxima")
-        ]
 
     for sede_meta in sedes_con_demanda:
         sede_id = sede_meta["sede_id"]
@@ -1454,7 +1438,7 @@ def _render_heatmap_por_sede(
 
         # Para la vista "peor" traemos también las matrices de teorica
         # y laboratorio para poder enriquecer el tooltip con datos por
-        # categoría. Respetamos la vista (dura/preferida/máxima) elegida.
+        # categoría. Respetamos la vista (dura/preferida) elegida.
         _cat_gan_v = None
         _teo_demanda_v = None
         _teo_oferta_v = None
@@ -3160,6 +3144,7 @@ def _render_diagnostico_infactibilidad(
 
 def render_resultado(
     session: Session, run: LPRunDB, key_ns: str = "asig_res",
+    modos_por_grupo: Optional[dict[str, str]] = None,
 ) -> None:
     """Renderiza el detalle de un ``LPRunDB``.
 
@@ -3171,7 +3156,9 @@ def render_resultado(
 
     # Recomputo del heatmap en vivo (respeta cambios post-LP como
     # marcar un horario virtual desde el inspector).
-    heatmap_sede = _recompute_heatmap_por_sede_live(session, run.plan_cursada_id)
+    heatmap_sede = _recompute_heatmap_por_sede_live(
+        session, run.plan_cursada_id, modos_por_grupo,
+    )
     if heatmap_sede is None:
         heatmap_sede = details.get("heatmap_por_sede")
 
