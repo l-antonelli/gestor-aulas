@@ -36,10 +36,16 @@ fácil) o el **ZIP portable** (Windows y macOS).
    **Gestor de Aulas** en el menú Inicio (y en el Escritorio, si se deja
    tildada la opción).
 5. Abrir la aplicación con ese acceso directo. La **primera corrida
-   tarda ~1 minuto** y necesita Internet (baja Python y las librerías,
-   igual que el ZIP). Se abre sola en el navegador en
-   <http://localhost:8501>.
-6. Para **cerrar** la aplicación: cerrar la ventana negra de terminal.
+   tarda ~1 minuto** y necesita Internet (baja las librerías, igual que
+   el ZIP). Se abre sola en el navegador en <http://localhost:8501>.
+6. Al abrir la aplicación aparece en la barra de tareas una ventana negra
+   **minimizada**, titulada **"Gestor de Aulas: no cerrar"**: esa ventana
+   *es* la aplicación. No hay que cerrarla mientras se usa; **cerrarla
+   cierra la aplicación** (el navegador deja de responder). Si algo falla
+   al arrancar, Windows muestra un cartel que manda a esa ventana (queda
+   titulada "Gestor de Aulas: error") con el detalle.
+7. Para **cerrar** la aplicación: cerrar esa ventana (abrirla desde la
+   barra de tareas y cerrarla).
 
 **Dónde quedan los datos.** La base de datos del usuario vive en
 `%LOCALAPPDATA%\GestorAulas\data\database.db`, **fuera** de la carpeta
